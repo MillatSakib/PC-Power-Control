@@ -1,0 +1,24 @@
+{
+  "name": "pc-power-control-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Encrypted MQTT + REST + WebSocket backend for remote ESP8266 PC power control",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "gen-keys": "node scripts/gen-keys.js",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "helmet": "^8.0.0",
+    "mqtt": "^5.10.4",
+    "ws": "^8.18.0"
+  }
+}

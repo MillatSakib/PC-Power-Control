@@ -1,0 +1,461 @@
+package com.kovence.powercontrol.data
+
+import com.kovence.powercontrol.BuildConfig
+import com.kovence.powercontrol.crypto.EnvelopeCrypto
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class StatePayload(
+    val state: DeviceState,
+    val commands: List<CommandRecord>,
+    val preferences: UserPreferences? = null
+)
+
+data class PowerTriggerResult(
+    val deduplicated: Boolean,
+    val command: CommandRecord,
+    val state: DeviceState
+)
+
+class ApiClient(
+    val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
+    val appKeyHex: String = BuildConfig.APP_PAYLOAD_KEY_HEX.trim().lowercase(),
+    val appKeyId: String = BuildConfig.APP_KEY_ID.trim()
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    val isConfigured: Boolean
+        get() = configProblem == null
+
+    val configProblem: String?
+        get() = when {
+            baseUrl.isBlank() -> "API_BASE_URL is not configured. Set it in AndroidAPP/.env or OS environment variables."
+            !baseUrl.startsWith("http://") && !baseUrl.startsWith("https://") ->
+                "API_BASE_URL must start with http:// or https://"
+            !EnvelopeCrypto.isValidHexKey(appKeyHex) ->
+                "APP_PAYLOAD_KEY_HEX must be a valid 64-char hex string matching Backend/.env."
+            else -> null
+        }
+
+    fun buildWebSocketUrl(): String {
+        val wsBase = when {
+            baseUrl.startsWith("https://") -> "wss://" + baseUrl.removePrefix("https://")
+            baseUrl.startsWith("http://") -> "ws://" + baseUrl.removePrefix("http://")
+            else -> baseUrl
+        }
+        return "$wsBase/ws"
+    }
+
+    fun appKeyBytes(): ByteArray = EnvelopeCrypto.hexToBytes(appKeyHex)
+
+    @Volatile
+    private var serverClockOffsetMs: Long = 0L
+
+    @Volatile
+    private var clockSynced: Boolean = false
+
+    fun currentServerTimeMs(): Long = System.currentTimeMillis() + serverClockOffsetMs
+
+    private fun syncServerClockIfNeeded(force: Boolean = false) {
+        if (clockSynced && !force) return
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/health")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return
+                val raw = res.body?.string() ?: return
+                val serverTime = JSONObject(raw).optLong("time", 0L)
+                if (serverTime > 0L) {
+                    serverClockOffsetMs = serverTime - System.currentTimeMillis()
+                    clockSynced = true
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to local clock; the main API call will report the real network error.
+        }
+    }
+
+    suspend fun login(username: String, password: String): ApiResult<AuthSession> {
+        val problem = configProblem
+        if (problem != null) return ApiResult.Failure(problem, "CONFIG_ERROR")
+
+        val path = "/api/auth/login"
+        val body = JSONObject().apply {
+            put("username", username.trim())
+            put("password", password)
+        }
+
+        val result = executeEncryptedPost(
+            path = path,
+            payload = body,
+            key = appKeyBytes(),
+            keyId = appKeyId,
+            bearerToken = null
+        )
+
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(parseAuthSession(result.data, username.trim()))
+        }
+    }
+
+    suspend fun refreshSession(refreshToken: String, fallbackUsername: String): ApiResult<AuthSession> {
+        val problem = configProblem
+        if (problem != null) return ApiResult.Failure(problem, "CONFIG_ERROR")
+
+        val path = "/api/auth/refresh"
+        val body = JSONObject().apply {
+            put("refreshToken", refreshToken)
+        }
+
+        val result = executeEncryptedPost(
+            path = path,
+            payload = body,
+            key = appKeyBytes(),
+            keyId = appKeyId,
+            bearerToken = null
+        )
+
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(parseAuthSession(result.data, fallbackUsername))
+        }
+    }
+
+    private fun parseAuthSession(json: JSONObject, fallbackUsername: String): AuthSession {
+        return AuthSession(
+            token = json.getString("token"),
+            refreshToken = json.getString("refreshToken"),
+            sessionId = json.getString("sessionId"),
+            sessionKeyHex = json.getString("sessionKeyHex"),
+            username = json.optString("username", fallbackUsername),
+            expiresAt = json.optLong("expiresAt", currentServerTimeMs() + 3_600_000L),
+            refreshExpiresAt = json.optLong("refreshExpiresAt", currentServerTimeMs() + 30L * 86_400_000L),
+            deviceId = json.optString("deviceId", BuildConfig.DEFAULT_DEVICE_ID)
+        )
+    }
+
+    suspend fun logout(session: AuthSession): ApiResult<Unit> {
+        val path = "/api/auth/logout"
+        val result = executeEncryptedPost(
+            path = path,
+            payload = JSONObject(),
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Success -> ApiResult.Success(Unit)
+            is ApiResult.Failure -> result
+        }
+    }
+
+    suspend fun fetchState(session: AuthSession): ApiResult<StatePayload> {
+        val path = "/api/device/state"
+        val result = executeEncryptedGet(
+            path = path,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                val stateJson = json.optJSONObject("state") ?: JSONObject()
+                val commandsJson = json.optJSONArray("commands")
+                val prefsJson = json.optJSONObject("preferences")
+                ApiResult.Success(
+                    StatePayload(
+                        state = DeviceState.fromJson(stateJson),
+                        commands = CommandRecord.listFromJson(commandsJson),
+                        preferences = prefsJson?.let { UserPreferences.fromJson(it) }
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun updatePreferences(
+        session: AuthSession,
+        pulseDurationMs: Int? = null,
+        forceShutdownDurationMs: Int? = null,
+        safetyConfirmEnabled: Boolean? = null
+    ): ApiResult<UserPreferences> {
+        val path = "/api/preferences"
+        val payload = JSONObject().apply {
+            if (pulseDurationMs != null) put("pulseDurationMs", pulseDurationMs.coerceIn(500, 700))
+            if (forceShutdownDurationMs != null) put("forceShutdownDurationMs", forceShutdownDurationMs.coerceIn(4000, 8000))
+            if (safetyConfirmEnabled != null) put("safetyConfirmEnabled", safetyConfirmEnabled)
+        }
+        val result = executeEncryptedPut(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val prefsJson = result.data.optJSONObject("preferences") ?: JSONObject()
+                ApiResult.Success(UserPreferences.fromJson(prefsJson))
+            }
+        }
+    }
+
+    suspend fun triggerPowerPulse(
+        session: AuthSession,
+        idempotencyKey: String,
+        durationMs: Int
+    ): ApiResult<PowerTriggerResult> {
+        val path = "/api/device/power"
+        val payload = JSONObject().apply {
+            put("idempotencyKey", idempotencyKey)
+            put("durationMs", durationMs.coerceIn(500, 700))
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                ApiResult.Success(
+                    PowerTriggerResult(
+                        deduplicated = json.optBoolean("deduplicated", false),
+                        command = CommandRecord.fromJson(json.getJSONObject("command")),
+                        state = DeviceState.fromJson(json.getJSONObject("state"))
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun triggerForceShutdown(
+        session: AuthSession,
+        idempotencyKey: String,
+        durationMs: Int
+    ): ApiResult<PowerTriggerResult> {
+        val path = "/api/device/force-shutdown"
+        val payload = JSONObject().apply {
+            put("idempotencyKey", idempotencyKey)
+            put("durationMs", durationMs.coerceIn(4000, 8000))
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                ApiResult.Success(
+                    PowerTriggerResult(
+                        deduplicated = json.optBoolean("deduplicated", false),
+                        command = CommandRecord.fromJson(json.getJSONObject("command")),
+                        state = DeviceState.fromJson(json.getJSONObject("state"))
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun executeEncryptedPost(
+        path: String,
+        payload: JSONObject,
+        key: ByteArray,
+        keyId: String,
+        bearerToken: String?,
+        allowClockRetry: Boolean = true
+    ): ApiResult<JSONObject> = executeEncryptedBodyRequest(
+        method = "POST",
+        path = path,
+        payload = payload,
+        key = key,
+        keyId = keyId,
+        bearerToken = bearerToken,
+        allowClockRetry = allowClockRetry
+    )
+
+    private suspend fun executeEncryptedPut(
+        path: String,
+        payload: JSONObject,
+        key: ByteArray,
+        keyId: String,
+        bearerToken: String,
+        allowClockRetry: Boolean = true
+    ): ApiResult<JSONObject> = executeEncryptedBodyRequest(
+        method = "PUT",
+        path = path,
+        payload = payload,
+        key = key,
+        keyId = keyId,
+        bearerToken = bearerToken,
+        allowClockRetry = allowClockRetry
+    )
+
+    private suspend fun executeEncryptedBodyRequest(
+        method: String,
+        path: String,
+        payload: JSONObject,
+        key: ByteArray,
+        keyId: String,
+        bearerToken: String?,
+        allowClockRetry: Boolean = true
+    ): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            syncServerClockIfNeeded(force = false)
+            val withMeta = JSONObject(payload.toString()).apply {
+                put("ts", currentServerTimeMs())
+                put("nonce", EnvelopeCrypto.generateNonceHex())
+            }
+            val envelope = EnvelopeCrypto.encrypt(
+                payload = withMeta,
+                key = key,
+                keyId = keyId,
+                aad = EnvelopeCrypto.buildApiAad("c2s", method, path)
+            )
+            val body = envelope.toString().toRequestBody(jsonMediaType)
+            val requestBuilder = Request.Builder()
+                .url("$baseUrl$path")
+                .method(method, body)
+                .header("Accept", "application/json")
+            if (!bearerToken.isNullOrBlank()) {
+                requestBuilder.header("Authorization", "Bearer $bearerToken")
+            }
+
+            val parsed = httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                parseEncryptedResponse(response.code, response.body?.string(), method, path, key, keyId)
+            }
+            if (allowClockRetry && parsed is ApiResult.Failure && parsed.code == "STALE_REQUEST") {
+                syncServerClockIfNeeded(force = true)
+                return@withContext executeEncryptedBodyRequest(method, path, payload, key, keyId, bearerToken, allowClockRetry = false)
+            }
+            parsed
+        } catch (e: IOException) {
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "network error"
+            ApiResult.Failure("Cannot reach server ($baseUrl): $detail", "NETWORK_ERROR")
+        } catch (e: Exception) {
+            ApiResult.Failure(e.message ?: "Unexpected encryption error.", "CLIENT_ERROR")
+        }
+    }
+
+    private suspend fun executeEncryptedGet(
+        path: String,
+        key: ByteArray,
+        keyId: String,
+        bearerToken: String,
+        allowClockRetry: Boolean = true
+    ): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            syncServerClockIfNeeded(force = false)
+            val meta = JSONObject().apply {
+                put("ts", currentServerTimeMs())
+                put("nonce", EnvelopeCrypto.generateNonceHex())
+            }
+            val envelope = EnvelopeCrypto.encrypt(
+                payload = meta,
+                key = key,
+                keyId = keyId,
+                aad = EnvelopeCrypto.buildApiAad("c2s", "GET", path)
+            )
+            val request = Request.Builder()
+                .url("$baseUrl$path")
+                .get()
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $bearerToken")
+                .header("X-Enc-Envelope", envelope.toString())
+                .build()
+
+            val parsed = httpClient.newCall(request).execute().use { response ->
+                parseEncryptedResponse(response.code, response.body?.string(), "GET", path, key, keyId)
+            }
+            if (allowClockRetry && parsed is ApiResult.Failure && parsed.code == "STALE_REQUEST") {
+                syncServerClockIfNeeded(force = true)
+                return@withContext executeEncryptedGet(path, key, keyId, bearerToken, allowClockRetry = false)
+            }
+            parsed
+        } catch (e: IOException) {
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "network error"
+            ApiResult.Failure("Cannot reach server ($baseUrl): $detail", "NETWORK_ERROR")
+        } catch (e: Exception) {
+            ApiResult.Failure(e.message ?: "Unexpected encryption error.", "CLIENT_ERROR")
+        }
+    }
+
+    private fun parseEncryptedResponse(
+        statusCode: Int,
+        rawBody: String?,
+        method: String,
+        path: String,
+        key: ByteArray,
+        keyId: String
+    ): ApiResult<JSONObject> {
+        if (rawBody.isNullOrBlank()) {
+            return ApiResult.Failure("Empty server response (HTTP $statusCode).", "EMPTY_RESPONSE", statusCode)
+        }
+
+        val json = try {
+            JSONObject(rawBody)
+        } catch (_: Exception) {
+            return ApiResult.Failure("Malformed JSON response (HTTP $statusCode).", "BAD_JSON", statusCode)
+        }
+
+        // Handle unencrypted auth error before session envelope decryption (e.g. expired bearer token).
+        if (!json.has("ct") && statusCode == 401) {
+            return ApiResult.Failure(
+                message = json.optString("message", "Session expired. Please sign in again."),
+                code = json.optString("error", "UNAUTHORIZED"),
+                statusCode = statusCode
+            )
+        }
+
+        val decrypted = try {
+            EnvelopeCrypto.decrypt(
+                envelope = json,
+                key = key,
+                expectedKeyId = keyId,
+                aad = EnvelopeCrypto.buildApiAad("s2c", method, path)
+            )
+        } catch (_: Exception) {
+            return ApiResult.Failure(
+                "Response decryption/integrity check failed. Verify APP_PAYLOAD_KEY_HEX matches backend.",
+                "DECRYPT_FAILED",
+                statusCode
+            )
+        }
+
+        if (statusCode in 200..299) {
+            return ApiResult.Success(decrypted)
+        }
+
+        return ApiResult.Failure(
+            message = decrypted.optString("message", "Request failed (HTTP $statusCode)."),
+            code = decrypted.optString("error", "HTTP_$statusCode"),
+            statusCode = statusCode
+        )
+    }
+}

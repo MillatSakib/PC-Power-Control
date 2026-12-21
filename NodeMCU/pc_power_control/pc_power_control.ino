@@ -1,0 +1,666 @@
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ESP8266WiFi.h>
+#include <espMqttClient.h>
+#include <time.h>
+
+#include "config.h"
+#include "secrets.h"
+#include "crypto_envelope.h"
+#include "replay_guard.h"
+
+// =============================================================================
+// Global MQTT Client (TLS optional; AES-256-GCM payload encryption ALWAYS ON)
+// =============================================================================
+#if USE_MQTT_TLS
+espMqttClientSecure g_mqtt;
+#if !MQTT_TLS_INSECURE
+BearSSL::X509List g_trustAnchors(MQTT_CA_CERT);
+#endif
+#else
+espMqttClient g_mqtt;
+#endif
+
+// =============================================================================
+// Persistent Global Buffers (espMqttClient keeps raw pointers for setWill!)
+// =============================================================================
+char g_topicStatus[64];
+char g_topicTelemetry[64];
+char g_topicAck[64];
+char g_topicCmd[64];
+char g_willEnvelope[320];
+
+char g_bootId[20];
+CryptoEnvelope::AesGcmCodec g_codec;
+ReplayGuard g_replayGuard;
+
+// Static scratch buffers (keeps ESP8266 4 KB continuation stack virtually empty).
+char g_txPlain[300];
+char g_txAad[64];
+char g_txEnvelope[MAX_MQTT_PAYLOAD_LEN];
+char g_rxPlain[320];
+char g_rxAad[64];
+
+// Deferred callback flags (process MQTT subscribe/publish/crypto safely in loop() cont context).
+volatile bool g_mqttJustConnected = false;
+volatile bool g_pendingCmdReady = false;
+size_t g_pendingCmdLen = 0;
+
+// Chunked incoming MQTT reassembly buffer
+char g_rxTopic[64];
+char g_rxBuf[MAX_MQTT_PAYLOAD_LEN + 1];
+size_t g_rxExpectedTotal = 0;
+bool g_rxOverflow = false;
+
+// =============================================================================
+// Non-blocking Relay State Machine
+// =============================================================================
+bool g_relayActive = false;
+uint32_t g_relayOffAt = 0;
+uint32_t g_cooldownUntil = 0;
+bool g_hasActiveCooldown = false;
+char g_activeCmdId[48]{};
+char g_activeAction[20]{};
+
+// =============================================================================
+// LDR Sensor State (Oversampled + Hysteresis + Debounced)
+// =============================================================================
+enum class PcState : uint8_t { UNKNOWN, OFF, ON };
+PcState g_pcState = PcState::UNKNOWN;
+PcState g_candidateState = PcState::UNKNOWN;
+uint32_t g_candidateSince = 0;
+int g_lastLdrRaw = -1;
+int g_smoothedLdrRaw = -1;
+int g_lastReportedLdrRaw = -1;
+bool g_telemetryDirty = true;
+bool g_stateChangeTelemetry = true;
+uint32_t g_telemetryRetryAfter = 0;
+
+// =============================================================================
+// Connectivity Timers
+// =============================================================================
+bool g_wifiConnecting = false;
+bool g_mqttConnecting = false;
+bool g_ntpConfigured = false;
+uint32_t g_lastWifiAttempt = 0;
+uint32_t g_lastMqttAttempt = 0;
+uint32_t g_lastLdrSample = 0;
+uint32_t g_lastTelemetrySent = 0;
+uint32_t g_lastNtpLog = 0;
+
+// Periodic onboard LED heartbeat state (OFF 60s -> ON 5s -> repeat)
+bool g_statusLedOn = false;
+uint32_t g_nextStatusLedToggle = 0;
+
+// Wrap-safe millis comparison helper (safe across 49.7-day rollover).
+static inline bool timeReached(uint32_t now, uint32_t target) {
+  return static_cast<int32_t>(now - target) >= 0;
+}
+
+static inline void writeRelayOutput(bool active) {
+  uint8_t level = (RELAY_ACTIVE_HIGH ? (active ? HIGH : LOW) : (active ? LOW : HIGH));
+  digitalWrite(RELAY_PIN, level);
+}
+
+static inline void setStatusLed(bool on) {
+  if (!USE_STATUS_LED) return;
+  g_statusLedOn = on;
+  digitalWrite(STATUS_LED_PIN, on ? LOW : HIGH);  // Built-in LED on NodeMCU is active-LOW
+}
+
+static void updateStatusLedHeartbeat(uint32_t now) {
+  if (!USE_STATUS_LED) return;
+  if (!timeReached(now, g_nextStatusLedToggle)) return;
+
+  if (g_statusLedOn) {
+    setStatusLed(false);
+    g_nextStatusLedToggle = now + STATUS_LED_OFF_INTERVAL_MS;
+    Serial.println("[LED] Heartbeat OFF (next ON in 60s)");
+  } else {
+    setStatusLed(true);
+    g_nextStatusLedToggle = now + STATUS_LED_ON_DURATION_MS;
+    Serial.println("[LED] Heartbeat ON (5s)");
+  }
+}
+
+static inline bool isNtpSynced() {
+  return time(nullptr) >= static_cast<time_t>(NTP_VALID_EPOCH_MIN);
+}
+
+static const char* pcStateToStr(PcState state) {
+  switch (state) {
+    case PcState::ON: return "ON";
+    case PcState::OFF: return "OFF";
+    default: return "UNKNOWN";
+  }
+}
+
+static void generateBootId() {
+  uint8_t raw[8];
+  uint32_t r1 = ESP.random();
+  uint32_t r2 = ESP.random();
+  memcpy(raw, &r1, 4);
+  memcpy(raw + 4, &r2, 4);
+  CryptoEnvelope::bytesToHex(raw, sizeof(raw), g_bootId);
+}
+
+static uint16_t publishEncryptedJson(const char* topic, const char* plainJson, uint8_t qos, bool retain) {
+  if (!g_mqtt.connected() || !g_codec.isReady()) return 0;
+
+  CryptoEnvelope::buildMqttAad("d2c", topic, g_txAad, sizeof(g_txAad));
+
+  if (!g_codec.encryptToEnvelope(plainJson, g_txAad, g_txEnvelope, sizeof(g_txEnvelope))) {
+    Serial.printf("[CRYPTO] Failed to encrypt message for %s (len=%u)\n",
+                  topic, static_cast<unsigned>(strlen(plainJson)));
+    return 0;
+  }
+
+  uint16_t pid = g_mqtt.publish(topic, qos, retain, g_txEnvelope);
+  if (pid == 0) {
+    Serial.printf("[MQTT] Publish failed for %s (len=%u heap=%u)\n",
+                  topic, static_cast<unsigned>(strlen(g_txEnvelope)), ESP.getFreeHeap());
+  }
+  return pid;
+}
+
+static void prepareEncryptedLwt() {
+  JsonDocument doc;
+  doc["event"] = "offline";
+  doc["deviceId"] = DEVICE_ID;
+  doc["bootId"] = g_bootId;
+  doc["reason"] = "lwt";
+
+  serializeJson(doc, g_txPlain, sizeof(g_txPlain));
+
+  CryptoEnvelope::buildMqttAad("d2c", g_topicStatus, g_txAad, sizeof(g_txAad));
+  if (!g_codec.encryptToEnvelope(g_txPlain, g_txAad, g_willEnvelope, sizeof(g_willEnvelope))) {
+    Serial.println("[FATAL] Could not encrypt LWT payload.");
+    g_willEnvelope[0] = '\0';
+    return;
+  }
+
+  // Note: espMqttClient retains raw pointers to g_topicStatus and g_willEnvelope.
+  g_mqtt.setWill(g_topicStatus, MQTT_QOS_RELIABLE, true, g_willEnvelope);
+}
+
+static void publishOnlineStatus() {
+  JsonDocument doc;
+  doc["event"] = "online";
+  doc["deviceId"] = DEVICE_ID;
+  doc["bootId"] = g_bootId;
+  doc["ntpSynced"] = isNtpSynced();
+  doc["relayActive"] = g_relayActive;
+  doc["ts"] = static_cast<int64_t>(time(nullptr));
+
+  serializeJson(doc, g_txPlain, sizeof(g_txPlain));
+  uint16_t pid = publishEncryptedJson(g_topicStatus, g_txPlain, MQTT_QOS_RELIABLE, true);
+  Serial.printf("[MQTT] Online status pid=%u heap=%u\n", pid, ESP.getFreeHeap());
+}
+
+static void publishAck(const char* cmdId, const char* status, const char* message = nullptr) {
+  JsonDocument doc;
+  doc["cmdId"] = cmdId;
+  doc["deviceId"] = DEVICE_ID;
+  doc["bootId"] = g_bootId;
+  doc["status"] = status;
+  doc["ts"] = static_cast<int64_t>(time(nullptr));
+  if (message && strlen(message) > 0) {
+    doc["message"] = message;
+  }
+
+  serializeJson(doc, g_txPlain, sizeof(g_txPlain));
+  publishEncryptedJson(g_topicAck, g_txPlain, MQTT_QOS_RELIABLE, false);
+}
+
+static void publishTelemetry() {
+  JsonDocument doc;
+  doc["deviceId"] = DEVICE_ID;
+  doc["bootId"] = g_bootId;
+  doc["pcState"] = pcStateToStr(g_pcState);
+  doc["ldrRaw"] = g_lastLdrRaw >= 0 ? g_lastLdrRaw : 0;
+  doc["ldrOnThreshold"] = LDR_ON_THRESHOLD;
+  doc["ldrOffThreshold"] = LDR_OFF_THRESHOLD;
+  doc["relayActive"] = g_relayActive;
+  doc["ntpSynced"] = isNtpSynced();
+  doc["rssi"] = WiFi.RSSI();
+  doc["uptimeSec"] = millis() / 1000UL;
+  doc["freeHeap"] = ESP.getFreeHeap();
+  doc["ts"] = static_cast<int64_t>(time(nullptr));
+
+  serializeJson(doc, g_txPlain, sizeof(g_txPlain));
+  uint8_t qos = g_stateChangeTelemetry ? MQTT_QOS_RELIABLE : MQTT_QOS_HEARTBEAT;
+  uint16_t pid = publishEncryptedJson(g_topicTelemetry, g_txPlain, qos, false);
+  if (pid != 0) {
+    g_lastReportedLdrRaw = g_lastLdrRaw;
+    g_lastTelemetrySent = millis();
+    g_telemetryDirty = false;
+    g_stateChangeTelemetry = false;
+    g_telemetryRetryAfter = 0;
+  } else {
+    // Back off 250ms before retrying if outbox/heap was temporarily tight.
+    g_telemetryRetryAfter = millis() + 250UL;
+    g_lastTelemetrySent = millis() - TELEMETRY_INTERVAL_MS + 250UL;
+    g_telemetryDirty = false;
+  }
+}
+
+static int readLdrOversampled() {
+  uint32_t sum = 0;
+  for (uint8_t i = 0; i < LDR_SAMPLE_COUNT; ++i) {
+    sum += static_cast<uint32_t>(analogRead(LDR_PIN));
+    delayMicroseconds(250);
+  }
+  return static_cast<int>(sum / LDR_SAMPLE_COUNT);
+}
+
+static void updateLdrSensor(uint32_t now) {
+  if (!timeReached(now, g_lastLdrSample + LDR_SAMPLE_INTERVAL_MS)) return;
+  g_lastLdrSample = now;
+
+  int instantRaw = readLdrOversampled();
+  // Lightweight 50/50 EMA smoothing suppresses finger/50Hz AC spikes while keeping response crisp.
+  if (g_smoothedLdrRaw < 0) {
+    g_smoothedLdrRaw = instantRaw;
+  } else {
+    g_smoothedLdrRaw = (g_smoothedLdrRaw + instantRaw + 1) / 2;
+  }
+  int raw = g_smoothedLdrRaw;
+  g_lastLdrRaw = raw;
+
+  PcState instantState = g_pcState;
+  if (!LDR_INVERTED) {
+    if (raw >= LDR_ON_THRESHOLD) {
+      instantState = PcState::ON;
+    } else if (raw <= LDR_OFF_THRESHOLD) {
+      instantState = PcState::OFF;
+    }
+  } else {
+    if (raw <= LDR_OFF_THRESHOLD) {
+      instantState = PcState::ON;
+    } else if (raw >= LDR_ON_THRESHOLD) {
+      instantState = PcState::OFF;
+    }
+  }
+
+  // If still UNKNOWN on first boot, settle cleanly based on midpoint.
+  if (g_pcState == PcState::UNKNOWN && instantState == PcState::UNKNOWN) {
+    int midpoint = (LDR_ON_THRESHOLD + LDR_OFF_THRESHOLD) / 2;
+    bool aboveMid = raw >= midpoint;
+    instantState = (!LDR_INVERTED ? aboveMid : !aboveMid) ? PcState::ON : PcState::OFF;
+  }
+
+  if (instantState != g_pcState) {
+    if (instantState != g_candidateState) {
+      g_candidateState = instantState;
+      g_candidateSince = now;
+    } else if (timeReached(now, g_candidateSince + LDR_DEBOUNCE_MS)) {
+      g_pcState = instantState;
+      g_telemetryDirty = true;
+      g_stateChangeTelemetry = true;
+      Serial.printf("[LDR] PC state -> %s (raw=%d)\n", pcStateToStr(g_pcState), raw);
+    }
+  } else {
+    g_candidateState = g_pcState;
+  }
+
+  if (g_lastReportedLdrRaw < 0 || abs(raw - g_lastReportedLdrRaw) >= LDR_REPORT_DELTA) {
+    g_telemetryDirty = true;
+  }
+}
+
+static void updateRelayStateMachine(uint32_t now) {
+  if (!g_relayActive) return;
+
+  if (timeReached(now, g_relayOffAt)) {
+    writeRelayOutput(false);
+    g_relayActive = false;
+    g_cooldownUntil = now + RELAY_COOLDOWN_MS;
+    g_hasActiveCooldown = true;
+    g_telemetryDirty = true;
+    g_stateChangeTelemetry = true;
+    const bool isForceShutdown = (strcmp(g_activeAction, "FORCE_SHUTDOWN") == 0);
+    Serial.printf("[RELAY] %s finished for %s (GPIO%u -> %s)\n",
+                  isForceShutdown ? "Force shutdown" : "Pulse",
+                  g_activeCmdId, RELAY_PIN, RELAY_ACTIVE_HIGH ? "LOW" : "HIGH");
+
+    if (strlen(g_activeCmdId) > 0) {
+      publishAck(g_activeCmdId, "completed",
+                 isForceShutdown ? "Force shutdown pulse completed." : "Relay pulse completed.");
+      g_activeCmdId[0] = '\0';
+      g_activeAction[0] = '\0';
+    }
+  }
+}
+
+static void handleDecryptedCommand(const char* plainJson) {
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, plainJson);
+  if (err || !doc.is<JsonObject>()) {
+    Serial.println("[CMD] Invalid JSON payload after decryption.");
+    return;
+  }
+
+  const char* cmdId = doc["cmdId"] | "";
+  const char* action = doc["action"] | "";
+  const char* bootId = doc["bootId"] | "";
+  const char* sessionId = doc["sessionId"] | "";
+  uint32_t seq = doc["seq"] | 0U;
+  int64_t cmdTsSec = doc["ts"].is<int64_t>() ? doc["ts"].as<int64_t>() : 0;
+  int64_t ttlSec = doc["ttlSec"].is<int64_t>() ? doc["ttlSec"].as<int64_t>() : DEFAULT_CMD_TTL_SEC;
+  const bool isPowerPulse = (strcmp(action, "POWER_PULSE") == 0);
+  const bool isForceShutdown = (strcmp(action, "FORCE_SHUTDOWN") == 0);
+  uint32_t requestedMs = doc["durationMs"] |
+      (isForceShutdown ? FORCE_SHUTDOWN_DEFAULT_MS : RELAY_DEFAULT_PULSE_MS);
+
+  if (!isPowerPulse && !isForceShutdown) {
+    if (strlen(cmdId) > 0) publishAck(cmdId, "rejected", "Unsupported action.");
+    return;
+  }
+
+  ReplayGuard::CheckResult check = g_replayGuard.validate(
+      cmdId,
+      bootId,
+      g_bootId,
+      sessionId,
+      seq,
+      cmdTsSec,
+      ttlSec,
+      isNtpSynced(),
+      static_cast<int64_t>(time(nullptr)));
+
+  switch (check) {
+    case ReplayGuard::CheckResult::OK:
+      break;
+    case ReplayGuard::CheckResult::DUPLICATE_CMD_ID:
+      Serial.printf("[CMD] Duplicate ignored: %s\n", cmdId);
+      publishAck(cmdId, "duplicate", "Command already executed.");
+      return;
+    case ReplayGuard::CheckResult::REPLAYED_SEQ:
+      Serial.printf("[CMD] Replayed sequence rejected: %s (seq=%u)\n", cmdId, seq);
+      publishAck(cmdId, "rejected", "Replayed sequence number.");
+      return;
+    case ReplayGuard::CheckResult::EXPIRED:
+      Serial.printf("[CMD] Expired command rejected: %s\n", cmdId);
+      publishAck(cmdId, "expired", "Command TTL expired.");
+      return;
+    case ReplayGuard::CheckResult::WRONG_BOOT_ID:
+      Serial.printf("[CMD] Wrong bootId rejected: %s\n", cmdId);
+      publishAck(cmdId, "rejected", "Stale bootId; device restarted.");
+      return;
+    default:
+      publishAck(cmdId, "rejected", "Invalid command fields.");
+      return;
+  }
+
+  uint32_t now = millis();
+  if (g_relayActive) {
+    publishAck(cmdId, "busy", "Relay pulse already active.");
+    return;
+  }
+  if (g_hasActiveCooldown && !timeReached(now, g_cooldownUntil)) {
+    publishAck(cmdId, "busy", "Hardware cooldown active.");
+    return;
+  }
+
+  // Clamp pulse strictly by action: 500..700 ms for normal pulse, 4000..8000 ms for force shutdown.
+  uint32_t durationMs = requestedMs;
+  if (isForceShutdown) {
+    if (durationMs < FORCE_SHUTDOWN_MIN_MS) durationMs = FORCE_SHUTDOWN_MIN_MS;
+    if (durationMs > FORCE_SHUTDOWN_MAX_MS) durationMs = FORCE_SHUTDOWN_MAX_MS;
+  } else {
+    if (durationMs < RELAY_MIN_PULSE_MS) durationMs = RELAY_MIN_PULSE_MS;
+    if (durationMs > RELAY_MAX_PULSE_MS) durationMs = RELAY_MAX_PULSE_MS;
+  }
+
+  // Record command BEFORE activating relay so it can NEVER execute twice.
+  g_replayGuard.record(cmdId, sessionId, seq);
+
+  strncpy(g_activeCmdId, cmdId, sizeof(g_activeCmdId) - 1);
+  g_activeCmdId[sizeof(g_activeCmdId) - 1] = '\0';
+  strncpy(g_activeAction, action, sizeof(g_activeAction) - 1);
+  g_activeAction[sizeof(g_activeAction) - 1] = '\0';
+
+  g_relayActive = true;
+  g_relayOffAt = now + durationMs;
+  writeRelayOutput(true);
+  g_telemetryDirty = true;
+  g_stateChangeTelemetry = true;
+
+  Serial.printf("[RELAY] %s started for %s (%u ms, GPIO%u -> %s)\n",
+                isForceShutdown ? "Force shutdown" : "Pulse",
+                g_activeCmdId, durationMs, RELAY_PIN, RELAY_ACTIVE_HIGH ? "HIGH" : "LOW");
+  publishAck(g_activeCmdId, "started",
+             isForceShutdown ? "Relay energized (force shutdown)." : "Relay energized.");
+}
+
+static void onMqttConnect(bool sessionPresent) {
+  // Keep callback minimal; perform subscribe/crypto/publish safely in loop() cont context.
+  g_mqttConnecting = false;
+  g_mqttJustConnected = true;
+  Serial.printf("[MQTT] Connected (sessionPresent=%d)\n", sessionPresent ? 1 : 0);
+}
+
+static void onMqttDisconnect(espMqttClientTypes::DisconnectReason reason) {
+  g_mqttConnecting = false;
+  g_mqttJustConnected = false;
+  Serial.printf("[MQTT] Disconnected (%s, code=%u heap=%u)\n",
+                espMqttClientTypes::disconnectReasonToString(reason),
+                static_cast<unsigned>(reason),
+                ESP.getFreeHeap());
+  g_lastMqttAttempt = millis();
+}
+
+static void onMqttMessage(
+    const espMqttClientTypes::MessageProperties& properties,
+    const char* topic,
+    const uint8_t* payload,
+    size_t len,
+    size_t index,
+    size_t total) {
+  // Never process retained commands (prevents stale power pulses after reboot).
+  if (properties.retain) {
+    return;
+  }
+  if (total == 0) return;
+
+  if (index == 0) {
+    strncpy(g_rxTopic, topic, sizeof(g_rxTopic) - 1);
+    g_rxTopic[sizeof(g_rxTopic) - 1] = '\0';
+    g_rxExpectedTotal = total;
+    g_rxOverflow = (total > MAX_MQTT_PAYLOAD_LEN);
+  }
+
+  if (g_rxOverflow || index + len > MAX_MQTT_PAYLOAD_LEN) {
+    g_rxOverflow = true;
+    return;
+  }
+
+  memcpy(g_rxBuf + index, payload, len);
+  if (index + len < total) return;
+
+  g_rxBuf[total] = '\0';
+  if (strcmp(g_rxTopic, g_topicCmd) != 0) return;
+
+  g_pendingCmdLen = total;
+  g_pendingCmdReady = true;
+}
+
+static void processPendingCommand() {
+  if (!g_pendingCmdReady) return;
+  size_t len = g_pendingCmdLen;
+  g_pendingCmdReady = false;
+
+  CryptoEnvelope::buildMqttAad("c2d", g_topicCmd, g_rxAad, sizeof(g_rxAad));
+  if (!g_codec.decryptEnvelope(g_rxBuf, len, g_rxAad, g_rxPlain, sizeof(g_rxPlain))) {
+    Serial.println("[CRYPTO] Rejected command: decryption or auth tag verification failed.");
+    return;
+  }
+
+  handleDecryptedCommand(g_rxPlain);
+  CryptoEnvelope::secureZero(g_rxPlain, sizeof(g_rxPlain));
+}
+
+static void ensureWifi(uint32_t now) {
+  if (WiFi.status() == WL_CONNECTED) {
+    g_wifiConnecting = false;
+    if (!g_ntpConfigured) {
+      Serial.printf("[WIFI] Connected! IP=%s RSSI=%d dBm\n",
+                    WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+      g_ntpConfigured = true;
+      Serial.println("[NTP] Sync requested...");
+    }
+    return;
+  }
+
+  if (g_wifiConnecting && !timeReached(now, g_lastWifiAttempt + WIFI_RECONNECT_INTERVAL_MS * 2)) {
+    return;
+  }
+
+  if (timeReached(now, g_lastWifiAttempt + WIFI_RECONNECT_INTERVAL_MS)) {
+    g_lastWifiAttempt = now;
+    g_wifiConnecting = true;
+    Serial.printf("[WIFI] Connecting to %s...\n", WIFI_SSID);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
+}
+
+static void ensureMqtt(uint32_t now) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (g_mqtt.connected()) {
+    g_mqttConnecting = false;
+    return;
+  }
+
+  if (g_mqttConnecting && !timeReached(now, g_lastMqttAttempt + 15000UL)) {
+    return;
+  }
+
+#if USE_MQTT_TLS && !MQTT_TLS_INSECURE
+  // BearSSL X.509 certificate validation requires valid NTP clock time.
+  if (!isNtpSynced()) {
+    if (timeReached(now, g_lastNtpLog + 5000UL)) {
+      g_lastNtpLog = now;
+      Serial.println("[NTP] Waiting for clock sync before MQTTS handshake...");
+    }
+    return;
+  }
+#endif
+
+  if (timeReached(now, g_lastMqttAttempt + MQTT_RECONNECT_INTERVAL_MS)) {
+    g_lastMqttAttempt = now;
+    g_mqttConnecting = true;
+    prepareEncryptedLwt();
+    Serial.printf("[MQTT] Connecting to %s:%u...\n", MQTT_HOST, static_cast<unsigned>(MQTT_PORT));
+    g_mqtt.connect();
+  }
+}
+
+void setup() {
+  // MUST run first: lock relay pin in OFF state before anything else executes.
+  writeRelayOutput(false);
+  pinMode(RELAY_PIN, OUTPUT);
+  writeRelayOutput(false);
+
+  if (USE_STATUS_LED) {
+    pinMode(STATUS_LED_PIN, OUTPUT);
+    setStatusLed(false);
+    g_nextStatusLedToggle = millis() + STATUS_LED_OFF_INTERVAL_MS;
+  }
+
+  Serial.begin(115200);
+  delay(100);
+  Serial.println("\n=== PC Power Control NodeMCU (ESP8266) ===");
+
+  snprintf(g_topicStatus, sizeof(g_topicStatus), "%s/%s/status", TOPIC_PREFIX, DEVICE_ID);
+  snprintf(g_topicTelemetry, sizeof(g_topicTelemetry), "%s/%s/telemetry", TOPIC_PREFIX, DEVICE_ID);
+  snprintf(g_topicAck, sizeof(g_topicAck), "%s/%s/ack", TOPIC_PREFIX, DEVICE_ID);
+  snprintf(g_topicCmd, sizeof(g_topicCmd), "%s/%s/cmd", TOPIC_PREFIX, DEVICE_ID);
+
+  if (!g_codec.init(MQTT_APP_KEY_HEX, MQTT_KEY_ID)) {
+    Serial.println("[FATAL] Invalid MQTT_APP_KEY_HEX (must be 64 hex chars). Halting.");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  generateBootId();
+  g_replayGuard.reset();
+  Serial.printf("[SYS] Device=%s BootId=%s CPU=%uMHz TLS=%s RelayPin=%u ActiveHigh=%d\n",
+                DEVICE_ID, g_bootId, ESP.getCpuFreqMHz(),
+                USE_MQTT_TLS ? "ON(MQTTS)" : "OFF",
+                RELAY_PIN, RELAY_ACTIVE_HIGH ? 1 : 0);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+  WiFi.hostname(MQTT_CLIENT_ID);
+
+  g_mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  g_mqtt.setClientId(MQTT_CLIENT_ID);
+  g_mqtt.setCredentials(MQTT_USERNAME, MQTT_PASSWORD);
+  g_mqtt.setKeepAlive(MQTT_KEEPALIVE_SEC);
+  g_mqtt.setCleanSession(false);
+  g_mqtt.onConnect(onMqttConnect);
+  g_mqtt.onDisconnect(onMqttDisconnect);
+  g_mqtt.onMessage(onMqttMessage);
+
+#if USE_MQTT_TLS
+  // Sized for compact ECDSA P-256 certs + ~450 B encrypted envelopes while preserving ESP8266 heap.
+  g_mqtt.setBufferSizes(2048, 1024);
+#if MQTT_TLS_INSECURE
+  g_mqtt.setInsecure();
+  Serial.println("[WARN] MQTT TLS certificate verification disabled (lab mode).");
+#else
+  g_mqtt.setTrustAnchors(&g_trustAnchors);
+  Serial.printf("[TLS] CA trust anchors=%u heap=%u\n",
+                static_cast<unsigned>(g_trustAnchors.getCount()),
+                ESP.getFreeHeap());
+#endif
+#endif
+
+  g_lastLdrSample = millis() - LDR_SAMPLE_INTERVAL_MS;
+  g_lastWifiAttempt = millis() - WIFI_RECONNECT_INTERVAL_MS;
+  g_lastMqttAttempt = millis() - MQTT_RECONNECT_INTERVAL_MS;
+}
+
+void loop() {
+  uint32_t now = millis();
+
+  // Always enforce relay pulse shutoff first, regardless of network state.
+  updateRelayStateMachine(now);
+
+  // Periodic onboard LED heartbeat: OFF 1 min -> ON 5 sec -> repeat.
+  updateStatusLedHeartbeat(now);
+
+  // Maintain Wi-Fi & MQTT connections non-blockingly.
+  ensureWifi(now);
+  ensureMqtt(now);
+  g_mqtt.loop();
+
+  // Handle post-connect subscribe + online status safely outside callback context.
+  if (g_mqttJustConnected && g_mqtt.connected()) {
+    g_mqttJustConnected = false;
+    uint16_t subPid = g_mqtt.subscribe(g_topicCmd, MQTT_QOS_RELIABLE);
+    Serial.printf("[MQTT] Subscribing %s QoS %u (pid=%u)\n", g_topicCmd, MQTT_QOS_RELIABLE, subPid);
+    publishOnlineStatus();
+    g_telemetryDirty = true;
+    g_stateChangeTelemetry = true;
+  }
+
+  // Decrypt and execute any queued MQTT command safely in loop() cont context.
+  processPendingCommand();
+
+  // Sample LDR sensor & debounce PC power LED status.
+  updateLdrSensor(now);
+
+  // Send critical state changes immediately (QoS 2); rate-limit normal/delta telemetry to 1 Hz (QoS 1).
+  if (g_mqtt.connected()) {
+    bool retryReady = (g_telemetryRetryAfter == 0) || timeReached(now, g_telemetryRetryAfter);
+    bool gapElapsed = timeReached(now, g_lastTelemetrySent + MIN_TELEMETRY_GAP_MS);
+    bool periodicDue = timeReached(now, g_lastTelemetrySent + TELEMETRY_INTERVAL_MS);
+    if (retryReady && (g_stateChangeTelemetry || ((g_telemetryDirty || periodicDue) && gapElapsed))) {
+      publishTelemetry();
+    }
+  }
+}

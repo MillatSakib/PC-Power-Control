@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Subtle inner halo ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,6 A18,18 0 1,1 23.99,6"
+        android:strokeWidth="1.2"
+        android:strokeColor="#223B82F6" />
+    <!-- Precision broken power ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31.78,12.22 A14.2,14.2 0 1,1 16.22,12.22"
+        android:strokeWidth="3.6"
+        android:strokeColor="#60A5FA"
+        android:strokeLineCap="round" />
+    <!-- Vertical stem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,9.5 L24,22.5"
+        android:strokeWidth="3.6"
+        android:strokeColor="#60A5FA"
+        android:strokeLineCap="round" />
+    <!-- Emerald live status node at ring terminal -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M24,35.6 a2.6,2.6 0 1,0 0,5.2 a2.6,2.6 0 1,0 0,-5.2 z" />
+</vector>

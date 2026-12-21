@@ -1,0 +1,1595 @@
+package com.kovence.powercontrol.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kovence.powercontrol.R
+import com.kovence.powercontrol.data.CommandRecord
+import com.kovence.powercontrol.data.ConnectionStatus
+import com.kovence.powercontrol.data.PcPowerState
+import com.kovence.powercontrol.ui.MainUiState
+import com.kovence.powercontrol.ui.theme.AccentAmber
+import com.kovence.powercontrol.ui.theme.AccentAmberTint
+import com.kovence.powercontrol.ui.theme.AccentBlue
+import com.kovence.powercontrol.ui.theme.AccentBlueBright
+import com.kovence.powercontrol.ui.theme.AccentBlueTint
+import com.kovence.powercontrol.ui.theme.AccentGreen
+import com.kovence.powercontrol.ui.theme.AccentGreenTint
+import com.kovence.powercontrol.ui.theme.AccentRed
+import com.kovence.powercontrol.ui.theme.AccentRedTint
+import com.kovence.powercontrol.ui.theme.BorderStrong
+import com.kovence.powercontrol.ui.theme.BorderSubtle
+import com.kovence.powercontrol.ui.theme.CanvasBg
+import com.kovence.powercontrol.ui.theme.CanvasRecessed
+import com.kovence.powercontrol.ui.theme.SurfaceCard
+import com.kovence.powercontrol.ui.theme.SurfaceElevated
+import com.kovence.powercontrol.ui.theme.TextMuted
+import com.kovence.powercontrol.ui.theme.TextPrimary
+import com.kovence.powercontrol.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun DashboardScreen(
+    uiState: MainUiState,
+    onPowerPress: () -> Unit,
+    onForceShutdown: () -> Unit,
+    onSelectDuration: (Int) -> Unit,
+    onSelectForceShutdownDuration: (Int) -> Unit,
+    onToggleSafetyConfirm: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onLogout: () -> Unit,
+    onDismissBanner: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state = uiState.deviceState
+    var showConfirmDialog by remember { mutableStateOf(false) }
+    var isForceShutdownMode by remember { mutableStateOf(false) }
+    var isHoldingForceShutdown by remember { mutableStateOf(false) }
+    val holdProgress = remember { Animatable(0f) }
+    val haptic = LocalHapticFeedback.current
+
+    val pulseTransition = rememberInfiniteTransition(label = "statusPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+
+    if (showConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDialog = false },
+            containerColor = SurfaceCard,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Surface(
+                    shape = CircleShape,
+                    color = AccentBlueTint,
+                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = AccentBlueBright,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            },
+            title = { Text("Trigger Power Switch?") },
+            text = {
+                Text(
+                    "The relay will hold HIGH for ${uiState.selectedDurationMs} ms and automatically release back to LOW."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirmDialog = false
+                        onPowerPress()
+                    }
+                ) {
+                    Text("Pulse Once", color = AccentBlueBright, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(CanvasBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Branded Header Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    modifier = Modifier.size(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceCard,
+                    border = BorderStroke(1.dp, BorderStrong)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.brand_logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "PC Power Control",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val (connLabel, connColor) = when (uiState.connectionStatus) {
+                        ConnectionStatus.LIVE -> "LIVE" to AccentGreen
+                        ConnectionStatus.CONNECTING -> "SYNCING" to AccentAmber
+                        ConnectionStatus.RECONNECTING -> "RETRYING" to AccentAmber
+                        ConnectionStatus.OFFLINE -> "OFFLINE" to AccentRed
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    connColor.copy(
+                                        alpha = if (uiState.connectionStatus == ConnectionStatus.LIVE) pulseAlpha else 1f
+                                    )
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = connLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = connColor
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "• ${state.deviceId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeaderIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh status",
+                    isLoading = uiState.isRefreshing,
+                    onClick = onRefresh
+                )
+                HeaderIconButton(
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = "Sign out",
+                    onClick = onLogout
+                )
+            }
+        }
+
+        // Transient notification banner
+        if (!uiState.bannerMessage.isNullOrBlank()) {
+            val bgColor = if (uiState.bannerIsError) AccentRedTint else SurfaceElevated
+            val borderColor = if (uiState.bannerIsError) AccentRed.copy(alpha = 0.45f) else BorderStrong
+            val textColor = if (uiState.bannerIsError) AccentRed else TextPrimary
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor)
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = uiState.bannerMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = textColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismissBanner, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hero PC Status Card with subtle semantic top edge
+        val isAwaitingInitialData = !uiState.hasLoadedState
+        val isInitialServerError = isAwaitingInitialData &&
+            uiState.bannerIsError &&
+            !uiState.bannerMessage.isNullOrBlank()
+        val statusAccent = when {
+            isInitialServerError -> AccentAmber
+            isAwaitingInitialData -> AccentBlueBright
+            !state.online -> AccentRed
+            state.pcState == PcPowerState.ON -> AccentGreen
+            state.pcState == PcPowerState.OFF -> AccentBlueBright
+            else -> AccentAmber
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    statusAccent.copy(alpha = 0.0f),
+                                    statusAccent.copy(alpha = 0.7f),
+                                    statusAccent.copy(alpha = 0.0f)
+                                )
+                            )
+                        )
+                )
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        StatusPill(
+                            label = when {
+                                isInitialServerError -> "Server Unreachable"
+                                isAwaitingInitialData -> "Syncing..."
+                                state.online -> "NodeMCU Online"
+                                else -> "NodeMCU Offline"
+                            },
+                            color = when {
+                                isInitialServerError -> AccentAmber
+                                isAwaitingInitialData -> AccentBlueBright
+                                state.online -> AccentGreen
+                                else -> AccentRed
+                            },
+                            background = when {
+                                isInitialServerError -> AccentAmberTint
+                                isAwaitingInitialData -> AccentBlueTint
+                                state.online -> AccentGreenTint
+                                else -> AccentRedTint
+                            },
+                            pulse = isAwaitingInitialData && !isInitialServerError || state.online,
+                            pulseAlpha = pulseAlpha
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(
+                                label = "QoS 2",
+                                color = AccentBlueBright,
+                                background = AccentBlueTint
+                            )
+                            StatusPill(
+                                label = "AES-256",
+                                color = TextSecondary,
+                                background = SurfaceElevated,
+                                icon = Icons.Rounded.Shield
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Text(
+                        text = "PC POWER STATE",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextMuted
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val (pcText, pcColor) = when {
+                        isInitialServerError -> "Waiting..." to AccentAmber
+                        isAwaitingInitialData -> "Loading..." to TextSecondary
+                        !state.online -> "Offline" to TextMuted
+                        state.pcState == PcPowerState.ON -> "PC is ON" to AccentGreen
+                        state.pcState == PcPowerState.OFF -> "PC is OFF" to TextPrimary
+                        else -> "Reading..." to AccentAmber
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        pcColor.copy(
+                                            alpha = if ((isAwaitingInitialData && !isInitialServerError) ||
+                                                (state.pcState == PcPowerState.ON && state.online)
+                                            ) {
+                                                pulseAlpha
+                                            } else {
+                                                1f
+                                            }
+                                        )
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = pcText,
+                                style = MaterialTheme.typography.displaySmall,
+                                color = pcColor
+                            )
+                        }
+                        if (!isAwaitingInitialData) {
+                            state.lastSeenAt?.let {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = if (state.online) "UPDATED" else "LAST SEEN",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextMuted
+                                    )
+                                    Text(
+                                        text = formatClockTime(it),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isAwaitingInitialData) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (isInitialServerError) {
+                                "Could not load device status yet — retrying..."
+                            } else {
+                                "Fetching latest device status from server..."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isInitialServerError) AccentAmber.copy(alpha = 0.9f) else TextSecondary
+                        )
+                    } else if (!state.online) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val reasonText = when (state.offlineReason) {
+                            "heartbeat_timeout" -> "No heartbeat received from NodeMCU"
+                            "lwt" -> "Connection lost unexpectedly"
+                            "disconnected" -> "NodeMCU disconnected"
+                            "never_connected" -> "Waiting for NodeMCU to connect"
+                            else -> "NodeMCU is currently unreachable"
+                        }
+                        Text(
+                            text = reasonText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AccentRed.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Precision Hardware Push Switch Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val isBusy = uiState.isSendingPower || state.commandInProgress || state.relayActive
+                val isEnabled = uiState.canTriggerPower
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if ((isPressed || isHoldingForceShutdown) && isEnabled) 0.94f else 1f,
+                    animationSpec = tween(durationMillis = 120),
+                    label = "powerButtonScale"
+                )
+
+                LaunchedEffect(isHoldingForceShutdown, isEnabled, isForceShutdownMode, uiState.selectedForceShutdownMs) {
+                    if (!isHoldingForceShutdown || !isEnabled || !isForceShutdownMode) {
+                        holdProgress.animateTo(0f, animationSpec = tween(durationMillis = 160))
+                        return@LaunchedEffect
+                    }
+                    val holdDurationMs = uiState.selectedForceShutdownMs.coerceIn(4000, 8000)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    holdProgress.snapTo(0f)
+                    holdProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = holdDurationMs, easing = LinearEasing)
+                    )
+                    if (isHoldingForceShutdown && isEnabled && isForceShutdownMode) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isHoldingForceShutdown = false
+                        onForceShutdown()
+                    }
+                }
+
+                // Mode switcher (Power Pulse | Force Shutdown)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CanvasRecessed,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val modes = listOf(false to "Power Pulse", true to "Force Shutdown")
+                        modes.forEach { (isForceMode, label) ->
+                            val selected = isForceShutdownMode == isForceMode
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isBusy) {
+                                        isForceShutdownMode = isForceMode
+                                        isHoldingForceShutdown = false
+                                    },
+                                shape = RoundedCornerShape(8.dp),
+                                color = when {
+                                    selected && isForceMode -> AccentRedTint
+                                    selected -> SurfaceElevated
+                                    else -> Color.Transparent
+                                },
+                                border = when {
+                                    selected && isForceMode -> BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f))
+                                    selected -> BorderStroke(1.dp, BorderStrong)
+                                    else -> null
+                                }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = when {
+                                            selected && isForceMode -> AccentRed
+                                            selected -> TextPrimary
+                                            else -> TextMuted
+                                        },
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val buttonGlowColor by animateColorAsState(
+                    targetValue = when {
+                        state.relayActive -> AccentAmber.copy(alpha = 0.28f)
+                        isForceShutdownMode && isHoldingForceShutdown -> AccentRed.copy(alpha = 0.34f)
+                        isForceShutdownMode && isEnabled -> AccentRed.copy(alpha = 0.18f)
+                        isEnabled -> AccentBlue.copy(alpha = 0.20f)
+                        else -> Color.Transparent
+                    },
+                    label = "powerGlow"
+                )
+                val buttonBg by animateColorAsState(
+                    targetValue = when {
+                        state.relayActive -> AccentAmberTint
+                        isForceShutdownMode && isEnabled -> AccentRedTint
+                        isEnabled -> AccentBlueTint
+                        else -> SurfaceElevated
+                    },
+                    label = "powerBg"
+                )
+                val buttonBorder by animateColorAsState(
+                    targetValue = when {
+                        state.relayActive -> AccentAmber
+                        isForceShutdownMode && isEnabled -> AccentRed.copy(alpha = 0.85f)
+                        isEnabled -> AccentBlueBright.copy(alpha = 0.85f)
+                        else -> BorderSubtle
+                    },
+                    label = "powerBorder"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = when {
+                        state.relayActive -> AccentAmber
+                        isForceShutdownMode && isEnabled -> AccentRed
+                        isEnabled -> AccentBlueBright
+                        else -> TextMuted
+                    },
+                    label = "powerIcon"
+                )
+
+                val holdPointerModifier = if (isForceShutdownMode && isEnabled) {
+                    Modifier.pointerInput(isEnabled, isForceShutdownMode) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            isHoldingForceShutdown = true
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change == null || !change.pressed) break
+                                    val dx = change.position.x - size.width / 2f
+                                    val dy = change.position.y - size.height / 2f
+                                    val maxRadius = (size.width / 2f) * 1.25f
+                                    if (dx * dx + dy * dy > maxRadius * maxRadius) break
+                                    change.consume()
+                                }
+                            } finally {
+                                isHoldingForceShutdown = false
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(188.dp)
+                ) {
+                    // Ambient halo
+                    Box(
+                        modifier = Modifier
+                            .size(188.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(buttonGlowColor, Color.Transparent)
+                                )
+                            )
+                    )
+                    // Outer recessed hardware bezel + circular hold progress bar
+                    Surface(
+                        modifier = Modifier.size(162.dp),
+                        shape = CircleShape,
+                        color = CanvasRecessed,
+                        border = BorderStroke(1.dp, BorderSubtle)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isForceShutdownMode || holdProgress.value > 0f) {
+                                Canvas(modifier = Modifier.size(154.dp)) {
+                                    val strokePx = 6.dp.toPx()
+                                    val inset = strokePx / 2f
+                                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                                    drawArc(
+                                        color = AccentRed.copy(alpha = if (isEnabled) 0.16f else 0.08f),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = Offset(inset, inset),
+                                        size = arcSize,
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                    )
+                                    if (holdProgress.value > 0f) {
+                                        drawArc(
+                                            color = AccentRed,
+                                            startAngle = -90f,
+                                            sweepAngle = 360f * holdProgress.value,
+                                            useCenter = false,
+                                            topLeft = Offset(inset, inset),
+                                            size = arcSize,
+                                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                            }
+
+                            val buttonModifier = Modifier
+                                .size(134.dp)
+                                .scale(scale)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isForceShutdownMode) {
+                                        holdPointerModifier
+                                    } else {
+                                        Modifier.clickable(
+                                            interactionSource = interactionSource,
+                                            indication = null,
+                                            enabled = isEnabled,
+                                            role = Role.Button,
+                                            onClick = {
+                                                if (uiState.safetyConfirmEnabled) {
+                                                    showConfirmDialog = true
+                                                } else {
+                                                    onPowerPress()
+                                                }
+                                            }
+                                        )
+                                    }
+                                )
+
+                            Surface(
+                                modifier = buttonModifier,
+                                shape = CircleShape,
+                                color = buttonBg,
+                                border = BorderStroke(2.dp, buttonBorder)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if ((isAwaitingInitialData && !isInitialServerError) ||
+                                        uiState.isSendingPower || state.commandInProgress
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(46.dp),
+                                            strokeWidth = 3.dp,
+                                            color = if (state.relayActive) AccentAmber else AccentBlueBright
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PowerSettingsNew,
+                                            contentDescription = when {
+                                                !isEnabled -> "Power button disabled"
+                                                isForceShutdownMode -> "Hold to force shutdown"
+                                                else -> "Press PC power button"
+                                            },
+                                            tint = iconTint,
+                                            modifier = Modifier.size(54.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val forceSec = uiState.selectedForceShutdownMs / 1000
+                val remainingHoldSec = ((1f - holdProgress.value) * uiState.selectedForceShutdownMs / 1000f)
+                    .coerceAtLeast(0f)
+                val caption = when {
+                    isInitialServerError -> "Waiting for server connection..."
+                    isAwaitingInitialData -> "Syncing device status..."
+                    uiState.connectionStatus != ConnectionStatus.LIVE -> "Disabled — server stream disconnected"
+                    !state.online -> "Disabled — NodeMCU is offline"
+                    state.bootId.isNullOrBlank() -> "Disabled — awaiting device handshake"
+                    state.relayActive -> if (state.lastCommand?.action == "FORCE_SHUTDOWN") {
+                        "Force shutdown active — holding switch"
+                    } else {
+                        "Relay energized — holding switch"
+                    }
+                    uiState.isSendingPower || state.commandInProgress -> "Dispatching via MQTT QoS 2..."
+                    uiState.cooldownRemainingMs > 0L ->
+                        "Cooldown ready in ${((uiState.cooldownRemainingMs + 999L) / 1000L)}s"
+                    isForceShutdownMode && isHoldingForceShutdown ->
+                        String.format(Locale.US, "Hold %.1fs more — release to cancel", remainingHoldSec)
+                    isForceShutdownMode -> "Press and hold ${forceSec}s to force shutdown"
+                    else -> "Tap once to pulse relay (${uiState.selectedDurationMs} ms)"
+                }
+
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when {
+                        isForceShutdownMode && isHoldingForceShutdown -> AccentRed
+                        isEnabled -> TextPrimary
+                        else -> TextSecondary
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Unified segmented duration selector (500/600/700 ms OR 4s/6s/8s)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CanvasRecessed,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isForceShutdownMode) {
+                            listOf(4000, 6000, 8000).forEach { ms ->
+                                val selected = uiState.selectedForceShutdownMs == ms
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isBusy && !isHoldingForceShutdown) {
+                                            onSelectForceShutdownDuration(ms)
+                                        },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) AccentRedTint else Color.Transparent,
+                                    border = if (selected) BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f)) else null
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "${ms / 1000}s",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) AccentRed else TextMuted,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            listOf(500, 600, 700).forEach { ms ->
+                                val selected = uiState.selectedDurationMs == ms
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isBusy) { onSelectDuration(ms) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) SurfaceElevated else Color.Transparent,
+                                    border = if (selected) BorderStroke(1.dp, BorderStrong) else null
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "$ms ms",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) TextPrimary else TextMuted,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = BorderSubtle)
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (isForceShutdownMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = AccentRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Hold-to-confirm guard active",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Release before ${forceSec}s completes to cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Confirm before press",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Guards against accidental taps",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
+                        }
+                        Switch(
+                            checked = uiState.safetyConfirmEnabled,
+                            onCheckedChange = onToggleSafetyConfirm,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = TextPrimary,
+                                checkedTrackColor = AccentBlue,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = SurfaceElevated,
+                                uncheckedBorderColor = BorderStrong
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // LDR Power LED Sensor Card with Threshold Marker Track
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconWell(icon = Icons.Rounded.Sensors, tint = AccentBlueBright)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Power LED Sensor",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "LDR • Demo threshold range",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = SurfaceElevated,
+                        border = BorderStroke(1.dp, BorderSubtle)
+                    ) {
+                        Text(
+                            text = if (state.online && state.ldrRaw != null) "${state.ldrRaw} / 1023" else "-- / 1023",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.online && state.ldrRaw != null) TextPrimary else TextMuted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                val activeLdr = if (state.online) state.ldrRaw else null
+                val fraction = ((activeLdr ?: 0).toFloat() / 1023f).coerceIn(0f, 1f)
+                val offMark = (state.ldrOffThreshold.toFloat() / 1023f).coerceIn(0f, 1f)
+                val onMark = (state.ldrOnThreshold.toFloat() / 1023f).coerceIn(0f, 1f)
+                val fillColor = when {
+                    !state.online -> TextMuted
+                    state.pcState == PcPowerState.ON -> AccentGreen
+                    state.pcState == PcPowerState.OFF -> AccentBlueBright
+                    else -> TextMuted
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                ) {
+                    val trackHeight = 8.dp.toPx()
+                    val trackY = (size.height - trackHeight) / 2f
+                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+
+                    // Base track
+                    drawRoundRect(
+                        color = SurfaceElevated,
+                        topLeft = Offset(0f, trackY),
+                        size = Size(size.width, trackHeight),
+                        cornerRadius = radius
+                    )
+                    // Hysteresis deadzone shading
+                    drawRect(
+                        color = BorderStrong.copy(alpha = 0.35f),
+                        topLeft = Offset(size.width * offMark, trackY),
+                        size = Size((size.width * (onMark - offMark)).coerceAtLeast(0f), trackHeight)
+                    )
+                    // Live LDR reading fill (hidden when NodeMCU is offline)
+                    val fillW = if (activeLdr != null && activeLdr > 0) {
+                        (size.width * fraction).coerceAtLeast(6.dp.toPx())
+                    } else {
+                        0f
+                    }
+                    if (fillW > 0f) {
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset(0f, trackY),
+                            size = Size(fillW, trackHeight),
+                            cornerRadius = radius
+                        )
+                    }
+                    // OFF & ON threshold ticks
+                    val tickW = 2.dp.toPx()
+                    drawRect(
+                        color = AccentBlueBright.copy(alpha = 0.7f),
+                        topLeft = Offset(size.width * offMark - tickW / 2f, 0f),
+                        size = Size(tickW, size.height)
+                    )
+                    drawRect(
+                        color = AccentGreen.copy(alpha = 0.85f),
+                        topLeft = Offset(size.width * onMark - tickW / 2f, 0f),
+                        size = Size(tickW, size.height)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "OFF <= ${state.ldrOffThreshold}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = "ON >= ${state.ldrOnThreshold}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AccentGreen
+                    )
+                }
+            }
+        }
+
+        // Diagnostics 2x2 Grid
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            WifiSignalTile(
+                rssi = if (state.online) state.rssi else null,
+                modifier = Modifier.weight(1f)
+            )
+            MetricTile(
+                icon = Icons.Rounded.Schedule,
+                label = "Uptime",
+                value = if (state.online) state.uptimeSec?.let { formatUptime(it) } ?: "--" else "--",
+                valueColor = if (state.online && state.uptimeSec != null) TextPrimary else TextMuted,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MetricTile(
+                icon = Icons.Rounded.Lock,
+                label = "NTP Clock",
+                value = when {
+                    !state.online -> "--"
+                    state.ntpSynced -> "Synced"
+                    else -> "Syncing"
+                },
+                valueColor = when {
+                    !state.online -> TextMuted
+                    state.ntpSynced -> AccentGreen
+                    else -> AccentAmber
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+            FreeHeapTile(
+                freeHeapBytes = if (state.online) state.freeHeap else null,
+                totalHeapBytes = state.totalHeap,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+        }
+
+        // Recent Commands History
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconWell(icon = Icons.Rounded.History, tint = TextSecondary)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Recent Commands",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    if (uiState.commands.isNotEmpty()) {
+                        Text(
+                            text = "${uiState.commands.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (uiState.commands.isEmpty()) {
+                    Text(
+                        text = if (isAwaitingInitialData) {
+                            "Loading recent commands..."
+                        } else {
+                            "No power pulse commands recorded yet."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextMuted
+                    )
+                } else {
+                    uiState.commands.take(6).forEachIndexed { idx, cmd ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                color = BorderSubtle
+                            )
+                        }
+                        CommandRow(cmd)
+                    }
+                }
+            }
+        }
+
+        // Quiet security footer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "End-to-end AES-256-GCM • 30-day rolling JWT session",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    isLoading: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = !isLoading, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = TextSecondary
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconWell(
+    icon: ImageVector,
+    tint: Color
+) {
+    Surface(
+        modifier = Modifier.size(30.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = SurfaceElevated,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(
+    label: String,
+    color: Color,
+    background: Color,
+    icon: ImageVector? = null,
+    pulse: Boolean = false,
+    pulseAlpha: Float = 1f
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = background,
+        border = BorderStroke(1.dp, color.copy(alpha = 0.30f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(12.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(color.copy(alpha = if (pulse) pulseAlpha else 1f))
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = color
+            )
+        }
+    }
+}
+
+@Composable
+private fun WifiSignalTile(
+    rssi: Int?,
+    modifier: Modifier = Modifier
+) {
+    val bars = rssiToSignalBars(rssi)
+    val activeColor = when {
+        bars >= 4 -> AccentGreen
+        bars >= 2 -> AccentAmber
+        bars == 1 -> AccentRed
+        else -> BorderStrong
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconWell(icon = Icons.Rounded.Wifi, tint = if (bars > 0) activeColor else TextMuted)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "WI-FI",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextMuted
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = rssi?.let { "$it dBm" } ?: "--",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (rssi != null) TextPrimary else TextMuted,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    SignalTowerIndicator(
+                        bars = bars,
+                        activeColor = activeColor,
+                        inactiveColor = BorderStrong.copy(alpha = 0.55f)
+                    )
+                    if (rssi != null) {
+                        Text(
+                            text = signalQualityLabel(bars),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = activeColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignalTowerIndicator(
+    bars: Int,
+    activeColor: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val barHeights = listOf(4.dp, 7.dp, 10.dp, 13.dp, 16.dp)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        barHeights.forEachIndexed { index, height ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(height)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(if (index < bars) activeColor else inactiveColor)
+            )
+        }
+    }
+}
+
+internal fun rssiToSignalBars(rssi: Int?): Int = when {
+    rssi == null -> 0
+    rssi >= -55 -> 5
+    rssi >= -65 -> 4
+    rssi >= -72 -> 3
+    rssi >= -80 -> 2
+    else -> 1
+}
+
+internal fun signalQualityLabel(bars: Int): String = when (bars) {
+    5 -> "Best"
+    4 -> "Good"
+    3 -> "Fair"
+    2 -> "Low"
+    1 -> "Poor"
+    else -> ""
+}
+
+@Composable
+private fun FreeHeapTile(
+    freeHeapBytes: Long?,
+    totalHeapBytes: Long,
+    modifier: Modifier = Modifier
+) {
+    val safeTotal = totalHeapBytes.coerceAtLeast(1L)
+    val freeRatio = freeHeapBytes?.let { (it.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f) } ?: 0f
+    val freePercent = (freeRatio * 100f).toInt()
+    val freeKb = freeHeapBytes?.let { String.format(Locale.US, "%.1f", it / 1024f) }
+    val totalKb = String.format(Locale.US, "%.0f", safeTotal / 1024f)
+    val barColor = when {
+        freeHeapBytes == null -> BorderStrong
+        freePercent >= 25 -> AccentGreen
+        freePercent >= 15 -> AccentAmber
+        else -> AccentRed
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconWell(icon = Icons.Rounded.Memory, tint = if (freeHeapBytes != null) barColor else TextMuted)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "FREE HEAP",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextMuted
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = if (freeKb != null) "$freeKb / $totalKb KB" else "--",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (freeKb != null) TextPrimary else TextMuted,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(SurfaceElevated)
+                ) {
+                    if (freeRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(freeRatio)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(barColor)
+                        )
+                    }
+                }
+                if (freeHeapBytes != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "$freePercent% free",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = barColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    valueColor: Color = TextPrimary,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconWell(icon = icon, tint = TextSecondary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = label.uppercase(Locale.US),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextMuted
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = valueColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommandRow(cmd: CommandRecord) {
+    val (statusLabel, statusColor, statusBg) = when (cmd.status) {
+        "completed" -> Triple("Completed", AccentGreen, AccentGreenTint)
+        "relay_active" -> Triple("Active", AccentAmber, AccentAmberTint)
+        "awaiting_device", "publishing" -> Triple("Sending", AccentBlueBright, AccentBlueTint)
+        "duplicate" -> Triple("Duplicate", AccentAmber, AccentAmberTint)
+        "expired", "rejected", "busy", "timeout", "failed" ->
+            Triple(cmd.status.replaceFirstChar { it.uppercase() }, AccentRed, AccentRedTint)
+        else -> Triple(cmd.status, TextSecondary, SurfaceElevated)
+    }
+
+    val isForceShutdown = cmd.action == "FORCE_SHUTDOWN"
+    val durationLabel = if (isForceShutdown) "${cmd.durationMs / 1000}s" else "${cmd.durationMs} ms"
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (isForceShutdown) "Force Shutdown" else "Power Pulse",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isForceShutdown) AccentRed else TextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isForceShutdown) AccentRedTint else SurfaceElevated,
+                    border = BorderStroke(1.dp, if (isForceShutdown) AccentRed.copy(alpha = 0.35f) else BorderSubtle)
+                ) {
+                    Text(
+                        text = durationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isForceShutdown) AccentRed else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "${formatClockTime(cmd.createdAt)} • ${cmd.triggeredBy}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+            if (!cmd.error.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = cmd.error,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentRed
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = statusBg,
+            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f))
+        ) {
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusColor,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+private fun formatClockTime(epochMs: Long): String {
+    val fmt = SimpleDateFormat("h:mm:ss a", Locale.US)
+    return fmt.format(Date(epochMs))
+}
+
+private fun formatUptime(seconds: Long): String {
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val secs = seconds % 60
+    return when {
+        hours >= 24 -> "${hours / 24}d ${hours % 24}h"
+        hours > 0 -> "${hours}h ${minutes}m"
+        minutes > 0 -> "${minutes}m ${secs}s"
+        else -> "${secs}s"
+    }
+}

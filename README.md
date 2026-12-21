@@ -1,0 +1,170 @@
+# PC Power Control
+
+Remote, double-encrypted PC power button controller built with **NodeMCU ESP8266 (`HW-625`)**, **Eclipse Mosquitto (MQTTS QoS 2)**, **Node.js**, and a native **Android (Jetpack Compose)** app (`com.kovence.powercontrol`).
+
+## How the System Works
+
+![PC Power Control End-to-End System Architecture](docs/system-architecture.png)
+
+> Editable vector source: [`docs/system-architecture.svg`](docs/system-architecture.svg)
+
+```mermaid
+flowchart LR
+    A["Android App\n(com.kovence.powercontrol)"] <-->|"HTTPS + WSS (:443)\nAES-256-GCM + 30d JWT"| N["Nginx Reverse Proxy\n(Let's Encrypt SSL)"]
+    N <-->|"127.0.0.1:3100"| B["Node.js Backend\n(Express 5 + ws)"]
+    B <-->|"MQTTS (:8883 internal)\nAES-256-GCM + QoS 2"| M["Eclipse Mosquitto\nBroker"]
+    M <-->|"MQTTS (:8883 public)\nTLS 1.2/1.3 + AES-256-GCM"| E["NodeMCU ESP8266\n(160 MHz)"]
+    E -->|"Power Pulse (500–700 ms)\nForce Shutdown (4–8 s)"| R["Relay -> PC PWR_SW"]
+    L["LDR on Power LED\n(A0)"] --> E
+```
+
+## Key Features
+- **Single-Shot Power Pulse**: `500 ms`, `600 ms` (default), or `700 ms` — strictly clamped on both backend and NodeMCU, with optional `Confirm before press` toggle.
+- **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force Shutdown`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold the power button while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one `FORCE_SHUTDOWN` command.
+- **Double-Layer Encryption**:
+  - **Transport**: HTTPS/WSS (`443` via Nginx + Let's Encrypt) for Android; **MQTTS (TLS 1.2/1.3 on `8883`)** with ECDSA P-256 CA verification for NodeMCU & Backend (plaintext `1883` disabled).
+  - **Application**: Mandatory **AES-256-GCM** envelope bound to topic/method/path AAD, timestamps, nonces, and per-session 256-bit keys.
+- **Exactly-Once Relay Safety**: MQTT QoS 2 + `cleanSession=false` + `retain=false` + Android UUID `idempotencyKey` + backend mutex/cooldown + NodeMCU `bootId` / `cmdId` ring buffer / `(sessionId, seq)` / NTP TTL `ReplayGuard`.
+- **Real-Time Telemetry & 3s Offline Watchdog**: `1 Hz` heartbeats with `LDR`, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock status, and `Free Heap` (`KB` + `% free`). Missing heartbeats for `> 3s` (or LWT) flip the app to `Offline`, clear stale metrics, and disable the button automatically.
+- **Clean Login & Persistent State**: Minimal login screen (no exposed URL/crypto details), **HS256 Access JWT (1h)** + **30-day rolling Refresh JWT** (`Backend/data/sessions.json`), and synced JSON preferences (`Backend/data/preferences.json` — pulse, force shutdown duration, confirm guard).
+
+## Android App UI (Real Screenshots)
+
+![PC Power Control Real Android App UI Showcase](docs/app-ui-showcase.png)
+
+| Online & Ready | Live Telemetry & History | Offline Fail-Safe (3s Watchdog) |
+|---|---|---|
+| <img src="docs/screenshots/dashboard-online.png" width="240" alt="Online Control Dashboard" /> | <img src="docs/screenshots/dashboard-telemetry.png" width="240" alt="Live Telemetry and History" /> | <img src="docs/screenshots/dashboard-offline.png" width="240" alt="Offline Fail-Safe State" /> |
+
+## Hardware Wiring
+
+![NodeMCU v3 HW-625 PC Power Control Wiring Diagram](NodeMCU/docs/wiring-diagram.png)
+
+Full `HW-625` pin table, **`10 kΩ`** LDR divider notes, relay polarity (`active-LOW` vs `active-HIGH`), and multimeter checks are in [`NodeMCU/README.md`](NodeMCU/README.md#hardware-wiring).
+
+## Project Layout
+- [`NodeMCU/`](NodeMCU/README.md) — ESP8266 firmware (`160 MHz`, BearSSL MQTTS + AES-256-GCM, `POWER_PULSE` + `FORCE_SHUTDOWN`, `1 min OFF / 5s ON` LED heartbeat, LDR hysteresis).
+- [`Backend/`](Backend/README.md) — Node.js Express + `ws` + `mqtt` backend, Mosquitto config, cert generator, Dockerfile & Docker Compose (`127.0.0.1:3100:3100`, persistent `./data` volume).
+- [`AndroidAPP/`](AndroidAPP/README.md) — Native Kotlin + Jetpack Compose app (`com.kovence.powercontrol`, custom icon, Keystore JWT persistence, hold-to-fill force shutdown ring).
+
+---
+
+## Production VPS Setup (Nginx + Docker Compose + MQTTS)
+
+### Port & Firewall Map
+| Flow | Endpoint / Port | UFW Firewall |
+|---|---|---|
+| Android App → Nginx | `https://api.<your-domain>` (`443` HTTPS + WSS) | `ALLOW` (`80`, `443`) |
+| Nginx → Node.js Backend | `http://127.0.0.1:3100` | **CLOSED** (localhost only) |
+| NodeMCU → Mosquitto (MQTTS) | `mqtt.<your-domain>:8883` (TLS 1.2/1.3) | `ALLOW` (`8883/tcp`) |
+| Plaintext MQTT | `1883` | **CLOSED** (disabled) |
+| Backend → Mosquitto (internal) | `mqtts://mosquitto:8883` | Internal Docker network |
+
+### 1. DNS & Firewall
+Create two DNS `A` records pointing to your VPS public IP:
+- `api.<your-domain>` → `<VPS_IP>`
+- `mqtt.<your-domain>` → `<VPS_IP>`
+
+Enable firewall rules:
+```bash
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw allow 8883/tcp
+sudo ufw enable
+```
+
+### 2. Server Setup (`Backend/`)
+```bash
+cd Backend
+cp .env.example .env
+npm run gen-keys                    # Generate unique 256-bit keys + JWT_SECRET
+./scripts/gen-mqtt-certs.sh mqtt.<your-domain>
+```
+Create Mosquitto users matching `mosquitto/acl.conf` (replace placeholders with strong passwords):
+```bash
+mkdir -p mosquitto/data mosquitto/log
+touch mosquitto/passwd
+docker run --rm -v "$PWD/mosquitto:/mosquitto/config" eclipse-mosquitto:2 \
+  mosquitto_passwd -b /mosquitto/config/passwd backend '<BACKEND_MQTT_PASSWORD>'
+docker run --rm -v "$PWD/mosquitto:/mosquitto/config" eclipse-mosquitto:2 \
+  mosquitto_passwd -b /mosquitto/config/passwd nodemcu-pc-01 '<DEVICE_MQTT_PASSWORD>'
+sudo chown 1883:1883 mosquitto/passwd mosquitto/certs/server.key
+sudo chmod 0600 mosquitto/passwd mosquitto/certs/server.key
+```
+Set these values in `Backend/.env`:
+- `NODE_ENV=production`
+- `TRUST_PROXY=true`
+- `ADMIN_USERNAME` / strong `ADMIN_PASSWORD`
+- Fresh `JWT_SECRET` (min 32 chars), `MQTT_APP_KEY_HEX`, `APP_PAYLOAD_KEY_HEX`, `MQTT_PASSWORD`
+
+Start Mosquitto + Backend (`docker-compose.yml` binds strictly to `127.0.0.1:3100:3100`):
+```bash
+docker compose up -d --build
+```
+
+### 3. Nginx Reverse Proxy + Let's Encrypt SSL
+Save as `/etc/nginx/sites-available/api.<your-domain>` (enable with symlink to `sites-enabled/`):
+```nginx
+server {
+    listen 80;
+    server_name api.<your-domain>;
+
+    location /ws {
+        proxy_pass http://127.0.0.1:3100/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 86400;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+Enable & issue TLS certificate:
+```bash
+sudo ln -sf /etc/nginx/sites-available/api.<your-domain> /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d api.<your-domain> --redirect
+```
+
+Verify both live endpoints:
+```bash
+curl https://api.<your-domain>/api/health
+openssl s_client -connect mqtt.<your-domain>:8883 -CAfile Backend/mosquitto/certs/ca.crt </dev/null
+```
+
+### 4. Configure & Build Clients (Keep Secrets Local!)
+- **Android App (`AndroidAPP/.env`, gitignored)**:
+  - `API_BASE_URL=https://api.<your-domain>` (no port!)
+  - `APP_PAYLOAD_KEY_HEX=<matching VPS Backend/.env>`
+  - Build: `cd AndroidAPP && ./gradlew testDebugUnitTest assembleDebug`
+- **NodeMCU (`NodeMCU/pc_power_control/secrets.h`, gitignored)**:
+  - `WIFI_SSID` / `WIFI_PASSWORD` (2.4 GHz; match exact spaces)
+  - `MQTT_HOST "mqtt.<your-domain>"`, `MQTT_PORT 8883`
+  - `MQTT_USERNAME "nodemcu-pc-01"`, `MQTT_PASSWORD "<DEVICE_MQTT_PASSWORD>"`
+  - `MQTT_APP_KEY_HEX "<matching VPS Backend/.env>"`
+  - `MQTT_CA_CERT` — copy full PEM from VPS `mosquitto/certs/ca.crt`
+  - Upload + monitor:
+    ```bash
+    cd NodeMCU
+    ~/.local/pio-venv/bin/pio run -t upload --upload-port /dev/ttyUSB0 && \
+      ~/.local/pio-venv/bin/pio device monitor -p /dev/ttyUSB0 -b 115200
+    ```
+
+---
+
+## Local Development Quick Start
+1. `cd Backend && npm install && npm run gen-keys && ./scripts/gen-mqtt-certs.sh <YOUR_PC_LAN_IP>`
+2. `docker compose up -d mosquitto && npm run dev`
+3. Set `API_BASE_URL=http://10.0.2.2:3100` (emulator) or `http://<YOUR_PC_LAN_IP>:3100` (phone on LAN) in `AndroidAPP/.env`.
+4. Set `MQTT_HOST "<YOUR_PC_LAN_IP>"` and local `ca.crt` in `NodeMCU/pc_power_control/secrets.h`.
+5. Run backend tests anytime: `cd Backend && npm test`.

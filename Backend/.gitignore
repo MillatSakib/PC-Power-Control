@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+mosquitto/data/
+mosquitto/log/
+mosquitto/passwd
+mosquitto/certs/*.key
+mosquitto/certs/*.crt
+mosquitto/certs/*.srl
+mosquitto/certs/*.pem
+*.key
+*.pem
+*.p12
+*.pfx
+*.log
