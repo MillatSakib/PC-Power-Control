@@ -19,22 +19,26 @@ flowchart LR
 ```
 
 ## Key Features
-- **Single-Shot Power Pulse**: `500 ms`, `600 ms` (default), or `700 ms` — strictly clamped on both backend and NodeMCU, with optional `Confirm before press` toggle.
-- **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force Shutdown`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold the power button while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one `FORCE_SHUTDOWN` command.
+- **Single-Shot Power Pulse**: `500 ms`, `600 ms` (default), or `700 ms` — strictly clamped on both backend and NodeMCU.
+- **Always-Confirm When PC is ON**: Even if `Confirm before press` is toggled OFF, tapping Power Pulse while `PC is ON` always opens a warning dialog with a color-matched amber **`Pulse Anyway`** button and quiet `Cancel`.
+- **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force Shutdown`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and shows a completion **Toast**.
+- **Clean, Zero-Jank UI**: Minimal login screen (no exposed URL/crypto details), decluttered dashboard (no badge/footer jargon), `Syncing...` initial loading state (no false `NodeMCU Offline` flash), 12-hour **AM/PM** timestamps, and draw-phase `PulsingDot` / `ForceShutdownRing` animations (`0` idle recompositions/sec).
 - **Double-Layer Encryption**:
   - **Transport**: HTTPS/WSS (`443` via Nginx + Let's Encrypt) for Android; **MQTTS (TLS 1.2/1.3 on `8883`)** with ECDSA P-256 CA verification for NodeMCU & Backend (plaintext `1883` disabled).
   - **Application**: Mandatory **AES-256-GCM** envelope bound to topic/method/path AAD, timestamps, nonces, and per-session 256-bit keys.
-- **Exactly-Once Relay Safety**: MQTT QoS 2 + `cleanSession=false` + `retain=false` + Android UUID `idempotencyKey` + backend mutex/cooldown + NodeMCU `bootId` / `cmdId` ring buffer / `(sessionId, seq)` / NTP TTL `ReplayGuard`.
+- **Exactly-Once Relay Safety**: MQTT QoS 2 + `cleanSession=false` + `retain=false` + Android UUID `idempotencyKey` + backend mutex/cooldown + NodeMCU `bootId` / `32`-entry `cmdId` ring buffer / `(sessionId, seq)` / `15s` NTP TTL `ReplayGuard`.
 - **Real-Time Telemetry & 3s Offline Watchdog**: `1 Hz` heartbeats with `LDR`, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock status, and `Free Heap` (`KB` + `% free`). Missing heartbeats for `> 3s` (or LWT) flip the app to `Offline`, clear stale metrics, and disable the button automatically.
-- **Clean Login & Persistent State**: Minimal login screen (no exposed URL/crypto details), **HS256 Access JWT (1h)** + **30-day rolling Refresh JWT** (`Backend/data/sessions.json`), and synced JSON preferences (`Backend/data/preferences.json` — pulse, force shutdown duration, confirm guard).
+- **Persistent State**: **HS256 Access JWT (1h)** + **30-day rolling Refresh JWT** (`Backend/data/sessions.json`), and synced JSON preferences (`Backend/data/preferences.json`).
 
 ## Android App UI (Real Screenshots)
 
 ![PC Power Control Real Android App UI Showcase](docs/app-ui-showcase.png)
 
-| Online & Ready | Live Telemetry & History | Offline Fail-Safe (3s Watchdog) |
-|---|---|---|
-| <img src="docs/screenshots/dashboard-online.png" width="240" alt="Online Control Dashboard" /> | <img src="docs/screenshots/dashboard-telemetry.png" width="240" alt="Live Telemetry and History" /> | <img src="docs/screenshots/dashboard-offline.png" width="240" alt="Offline Fail-Safe State" /> |
+| Clean Login | Offline Fail-Safe (3s Watchdog) |
+|---|---|
+| <img src="docs/screenshots/login-clean.png" width="230" alt="Clean Login Screen" /> | <img src="docs/screenshots/dashboard-offline.png" width="230" alt="Offline Fail-Safe State" /> |
+
+All individual captures live in [`docs/screenshots/`](docs/screenshots/).
 
 ## Hardware Wiring
 

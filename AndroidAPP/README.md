@@ -6,18 +6,25 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
 
 ![PC Power Control Real Android App UI Showcase](../docs/app-ui-showcase.png)
 
-| Online Control | Live Telemetry & History | Offline Fail-Safe |
-|---|---|---|
-| <img src="../docs/screenshots/dashboard-online.png" width="220" alt="Online Dashboard" /> | <img src="../docs/screenshots/dashboard-telemetry.png" width="220" alt="Live Telemetry and History" /> | <img src="../docs/screenshots/dashboard-offline.png" width="220" alt="Offline Fail-Safe State" /> |
+| Online Control | Force Shutdown (Hold) | PC-ON Guard Dialog | Live Telemetry & Logs |
+|---|---|---|---|
+| <img src="../docs/screenshots/dashboard-online.png" width="185" alt="Online Dashboard" /> | <img src="../docs/screenshots/dashboard-force-shutdown.png" width="185" alt="Force Shutdown Mode" /> | <img src="../docs/screenshots/confirm-dialog-pc-on.png" width="185" alt="PC ON Safety Dialog" /> | <img src="../docs/screenshots/dashboard-telemetry.png" width="185" alt="Live Telemetry and History" /> |
+
+| Clean Login | Offline Fail-Safe |
+|---|---|
+| <img src="../docs/screenshots/login-clean.png" width="200" alt="Clean Login Screen" /> | <img src="../docs/screenshots/dashboard-offline.png" width="200" alt="Offline Fail-Safe State" /> |
 
 ## Features
 - **Environment-driven Configuration**: Reads `API_BASE_URL`, `APP_PAYLOAD_KEY_HEX`, `APP_KEY_ID`, and `DEFAULT_DEVICE_ID` from OS env vars, `AndroidAPP/.env`, or `local.properties` into `BuildConfig` (never hardcoded in Kotlin).
 - **Mandatory AES-256-GCM Encryption**: Every REST request/response and WebSocket frame is AES-256-GCM encrypted with method/path/channel AAD binding, timestamps, nonces, and per-session 256-bit keys.
 - **Persistent 30-Day Rolling JWT Login**: Stored encrypted via Android Keystore (`AES/GCM/NoPadding`). Login screen stays clean with zero exposed URL, crypto, or protocol metadata.
 - **Power Pulse & Force Shutdown**:
-  - **`Power Pulse` mode**: Single tap triggers `500 ms`, `600 ms` (default), or `700 ms` with optional `Confirm before press` toggle.
-  - **`Force Shutdown` mode**: Press and hold for **`4s`**, **`6s`** (default), or **`8s`**. A circular red progress ring fills smoothly around the button with haptic feedback; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command.
-- **Offline-Safe Telemetry**: Live PC state (`ON`/`OFF`/`UNKNOWN`), LDR threshold track, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock, `Free Heap` (`KB` + `% free`), and command audit history. Auto-disables and clears stale metrics when NodeMCU goes offline (`3s` watchdog).
+  - **`Power Pulse` mode**: Single tap triggers `500 ms`, `600 ms` (default), or `700 ms`. Always shows a color-matched amber warning dialog (`Pulse Anyway` / quiet `Cancel`) whenever **`PC is ON`**, regardless of the `Confirm before press` toggle.
+  - **`Force Shutdown` mode**: Press and hold for **`4s`**, **`6s`** (default), or **`8s`**. A circular red progress ring fills smoothly around the button with haptic feedback; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and displays a completion **Toast**.
+- **Clean, Zero-Jank Telemetry UX**:
+  - Shows **`Syncing...` / `Loading...`** on cold launch until the first real server snapshot arrives (never falsely flashes `NodeMCU Offline`).
+  - Decluttered dashboard (no protocol badge/footer jargon), 12-hour **AM/PM** timestamps (`ThreadLocal<SimpleDateFormat>`), cached WebSocket session key, and draw-phase `PulsingDot` / `ForceShutdownRing` animations.
+  - Live PC state (`ON`/`OFF`/`UNKNOWN`), LDR threshold track, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock, `Free Heap` (`KB` + `% free`), and command audit history. Auto-disables and clears stale metrics when NodeMCU goes offline (`3s` watchdog).
 - **Release TLS Enforcement**: Release builds disallow cleartext HTTP/WS (`cleartextTrafficPermitted="false"`).
 
 ## Configuration (`AndroidAPP/.env`)

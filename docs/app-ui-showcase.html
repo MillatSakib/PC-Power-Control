@@ -6,14 +6,14 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     width: 1600px;
-    height: 980px;
+    height: 960px;
     background: radial-gradient(circle at 18% 12%, #1E293B 0%, #0B1120 55%, #060913 100%);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: #F8FAFC;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 36px 56px 26px;
+    padding: 36px 46px 26px;
     overflow: hidden;
   }
   .title {
@@ -26,11 +26,11 @@
     font-size: 15.5px;
     color: #94A3B8;
     font-weight: 500;
-    margin-bottom: 26px;
+    margin-bottom: 30px;
   }
   .grid {
     display: flex;
-    gap: 54px;
+    gap: 36px;
     align-items: flex-start;
     justify-content: center;
     width: 100%;
@@ -39,14 +39,14 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    width: 344px;
+    width: 318px;
   }
   .phone {
-    width: 318px;
-    height: 676px;
+    width: 304px;
+    height: 656px;
     background: #0F172A;
-    border-radius: 36px;
-    padding: 11px;
+    border-radius: 34px;
+    padding: 10px;
     border: 2px solid #334155;
     box-shadow: 0 28px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.14);
     overflow: hidden;
@@ -56,7 +56,7 @@
   .screen {
     width: 100%;
     height: 100%;
-    border-radius: 26px;
+    border-radius: 25px;
     overflow: hidden;
     background: #0A0D12;
   }
@@ -74,23 +74,24 @@
     gap: 8px;
     padding: 6px 14px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: 12.2px;
     font-weight: 700;
     letter-spacing: 0.2px;
   }
   .b-blue { background: rgba(37, 99, 235, 0.18); color: #93C5FD; border: 1px solid rgba(59, 130, 246, 0.45); }
-  .b-green { background: rgba(16, 185, 129, 0.16); color: #6EE7B7; border: 1px solid rgba(16, 185, 129, 0.45); }
   .b-red { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.45); }
+  .b-amber { background: rgba(245, 158, 11, 0.16); color: #FCD34D; border: 1px solid rgba(245, 158, 11, 0.45); }
+  .b-green { background: rgba(16, 185, 129, 0.16); color: #6EE7B7; border: 1px solid rgba(16, 185, 129, 0.45); }
   .desc {
     margin-top: 8px;
-    font-size: 13px;
+    font-size: 12.5px;
     color: #94A3B8;
     text-align: center;
-    line-height: 1.45;
+    line-height: 1.42;
   }
   .footer {
-    margin-top: 24px;
-    font-size: 12.5px;
+    margin-top: 22px;
+    font-size: 12px;
     color: #64748B;
     font-weight: 600;
     letter-spacing: 0.2px;
@@ -98,8 +99,8 @@
 </style>
 </head>
 <body>
-  <div class="title">PC Power Control — Real Android App UI</div>
-  <div class="subtitle">Native Kotlin + Jetpack Compose  •  Actual Emulator Captures  •  Live WebSocket + AES-256-GCM + 30-Day Rolling JWT</div>
+  <div class="title">PC Power Control — Android App UI</div>
+  <div class="subtitle">com.kovence.powercontrol  •  Live Production Captures  •  Kotlin + Jetpack Compose  •  Zero-Jank UI</div>
 
   <div class="grid">
     <div class="col">
@@ -108,8 +109,28 @@
           <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-online.png" alt="Online Control Dashboard" />
         </div>
       </div>
-      <div class="badge b-blue">1. Online &amp; Ready</div>
-      <div class="desc">NodeMCU Online • QoS 2 • AES-256<br/>Single-shot 500–700 ms relay pulse + confirm guard</div>
+      <div class="badge b-blue">1. Online Control</div>
+      <div class="desc">Clean dashboard • Power Pulse (500–700 ms)<br/>AM/PM clock • zero badge clutter</div>
+    </div>
+
+    <div class="col">
+      <div class="phone">
+        <div class="screen">
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-force-shutdown.png" alt="Force Shutdown Hold Mode" />
+        </div>
+      </div>
+      <div class="badge b-red">2. Force Shutdown (Hold)</div>
+      <div class="desc">4s / 6s (default) / 8s options<br/>Hold circular ring + Toast on completion</div>
+    </div>
+
+    <div class="col">
+      <div class="phone">
+        <div class="screen">
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/confirm-dialog-pc-on.png" alt="PC ON Safety Dialog" />
+        </div>
+      </div>
+      <div class="badge b-amber">3. PC-ON Guard Dialog</div>
+      <div class="desc">Always confirms when PC is ON<br/>Color-matched amber Pulse Anyway</div>
     </div>
 
     <div class="col">
@@ -118,21 +139,11 @@
           <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-telemetry.png" alt="Live Telemetry and History" />
         </div>
       </div>
-      <div class="badge b-green">2. Live Telemetry &amp; Audit</div>
-      <div class="desc">LDR bar • 5-bar Wi-Fi (Best) • Uptime • NTP<br/>Free Heap (22.9 / 80 KB • 28% free) + Completed logs</div>
-    </div>
-
-    <div class="col">
-      <div class="phone">
-        <div class="screen">
-          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-offline.png" alt="Offline Fail-Safe State" />
-        </div>
-      </div>
-      <div class="badge b-red">3. Offline Fail-Safe</div>
-      <div class="desc">3s heartbeat watchdog marks NodeMCU Offline<br/>Power button auto-disabled • stale metrics cleared</div>
+      <div class="badge b-green">4. Live Telemetry &amp; Logs</div>
+      <div class="desc">LDR bar • 5-bar Wi-Fi • Free Heap (% free)<br/>AM/PM completed command history</div>
     </div>
   </div>
 
-  <div class="footer">Source captures stored in docs/screenshots/ (dashboard-online.png, dashboard-telemetry.png, dashboard-offline.png)</div>
+  <div class="footer">Source captures in docs/screenshots/ (plus login-clean.png &amp; dashboard-offline.png)</div>
 </body>
 </html>

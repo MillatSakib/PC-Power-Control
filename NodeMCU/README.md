@@ -9,9 +9,9 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 - **160 MHz CPU Clock**: Configured in [`platformio.ini`](platformio.ini) (`board_build.f_cpu = 160000000L`) for fast BearSSL MQTTS handshakes and AES-GCM crypto.
 - **MQTT 3.1.1 QoS 2 + Exactly-Once Safety**:
   - Persistent session (`cleanSession = false`), non-retained commands (`retain = false`), encrypted Last Will (`bootId`-bound).
-  - `ReplayGuard` enforces `bootId` match, 64-entry `cmdId` ring buffer, 8-entry `(sessionId, maxSeq)` monotonic tracking, NTP TTL expiry (`15 s`), and `2000 ms` hardware cooldown.
+  - `ReplayGuard` enforces `bootId` match, 32-entry `cmdId` ring buffer, 8-entry `(sessionId, maxSeq)` monotonic tracking, NTP TTL expiry (`15 s`), and `2000 ms` hardware cooldown.
   - Non-blocking `millis()` relay shutoff (wrap-safe) guarantees the relay always returns `LOW` even if Wi-Fi drops mid-pulse.
-- **Safe Boot GPIO**: Uses `D1` (`GPIO5`) — high-impedance on reset, zero boot glitch.
+- **Safe Boot GPIO**: Uses `D2` (`GPIO4`, Right Pin 3 on `HW-625`) — high-impedance on reset, zero boot glitch *(switched from `D1`/`GPIO5` during hardware testing)*.
 - **LDR Power LED Detection**: 8x oversampled + EMA-smoothed ADC on `A0` sampled every `1 s` with hysteresis (`650` ON / `450` OFF demo range) + `1500 ms` debounce (2 consecutive readings). Sends `1 Hz` heartbeats (QoS 1) and immediate state-change telemetry (QoS 2).
 - **Periodic Onboard LED Heartbeat**: Built-in LED (`D4`) stays **OFF for 1 minute**, turns **ON for 5 seconds**, and repeats continuously (non-blocking).
 - **Low Stack Usage**: Heavy buffers and BearSSL contexts live off the 4 KB ESP8266 continuation stack (`encryptToEnvelope()` frame is 96 bytes), and MQTT callbacks defer work safely to `loop()`.
@@ -28,7 +28,7 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 | `G` (`GND`) | **Left Pin 2** | `10 kΩ` Resistor (`1/4W`) Leg 2 | Black | Pull-down resistor (brown–black–orange–gold) |
 | `VU` (`5V USB`) | **Left Pin 3** | Relay `VCC` | Red | 5V supply from Micro-USB for 5V relay module |
 | `3V` (`3.3V`) | **Left Pin 11** | LDR Leg 1 | Red | Place LDR directly over PC Power LED |
-| `D1` (`GPIO5`) | **Right Pin 2** | Relay `IN` | Orange | Safe boot pin (no reset glitch); active-LOW default |
+| `D2` (`GPIO4`) | **Right Pin 3** | Relay `IN` | Orange | Safe boot pin (no reset glitch); active-LOW default |
 | `G` (`GND`) | **Right Pin 7** | Relay `GND` | Black | Shared ground |
 | Relay `COM` | Screw Terminal | Motherboard `PWR_SW` Pin 1 | Teal | Parallel with case power button |
 | Relay `NO` | Screw Terminal | Motherboard `PWR_SW` Pin 2 | Teal | Dry contact only — **NO AC power!** |

@@ -408,13 +408,6 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            PulsingDot(
-                                color = pcColor,
-                                size = 12.dp,
-                                pulse = (isAwaitingInitialData && !isInitialServerError) ||
-                                    (state.pcState == PcPowerState.ON && state.online)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = pcText,
                                 style = MaterialTheme.typography.displaySmall,
@@ -1285,7 +1278,7 @@ private fun StatusPill(
         border = BorderStroke(1.dp, color.copy(alpha = 0.30f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
@@ -1295,10 +1288,8 @@ private fun StatusPill(
                     tint = color,
                     modifier = Modifier.size(12.dp)
                 )
-            } else {
-                PulsingDot(color = color, size = 6.dp, pulse = pulse)
+                Spacer(modifier = Modifier.width(6.dp))
             }
-            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
