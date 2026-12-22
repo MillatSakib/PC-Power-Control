@@ -430,7 +430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             bannerMessage = if (finalResult.data.deduplicated) {
                                 "Duplicate click prevented."
                             } else {
-                                "Command queued via MQTT QoS 2 (${durationMs} ms)..."
+                                "Command sent (${durationMs} ms)..."
                             },
                             bannerIsError = false
                         )
@@ -498,7 +498,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             bannerMessage = if (finalResult.data.deduplicated) {
                                 "Duplicate force shutdown prevented."
                             } else {
-                                "Force shutdown queued via MQTT QoS 2 (${durationSec}s)..."
+                                "Force shutdown sent (${durationSec}s)..."
                             },
                             bannerIsError = false
                         )

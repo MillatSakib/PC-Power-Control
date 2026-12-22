@@ -49,6 +49,8 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -143,7 +145,13 @@ fun DashboardScreen(
         label = "pulseAlpha"
     )
 
+    val isPcRunning = state.online && state.pcState == PcPowerState.ON
+
     if (showConfirmDialog) {
+        val dialogAccent = if (isPcRunning) AccentAmber else AccentBlueBright
+        val dialogTint = if (isPcRunning) AccentAmberTint else AccentBlueTint
+        val dialogBorder = if (isPcRunning) AccentAmber.copy(alpha = 0.45f) else AccentBlue.copy(alpha = 0.45f)
+
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
             containerColor = SurfaceCard,
@@ -153,34 +161,48 @@ fun DashboardScreen(
             icon = {
                 Surface(
                     shape = CircleShape,
-                    color = AccentBlueTint,
-                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.45f)),
+                    color = dialogTint,
+                    border = BorderStroke(1.dp, dialogBorder),
                     modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.PowerSettingsNew,
                             contentDescription = null,
-                            tint = AccentBlueBright,
+                            tint = dialogAccent,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             },
-            title = { Text("Trigger Power Switch?") },
+            title = {
+                Text(if (isPcRunning) "PC is Currently ON" else "Trigger Power Switch?")
+            },
             text = {
                 Text(
-                    "The relay will hold HIGH for ${uiState.selectedDurationMs} ms and automatically release back to LOW."
+                    if (isPcRunning) {
+                        "Your PC is running. Sending a ${uiState.selectedDurationMs} ms power pulse may shut it down or put it to sleep."
+                    } else {
+                        "The relay will pulse for ${uiState.selectedDurationMs} ms and automatically release."
+                    }
                 )
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         showConfirmDialog = false
                         onPowerPress()
-                    }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isPcRunning) AccentAmber else AccentBlue,
+                        contentColor = if (isPcRunning) CanvasBg else TextPrimary
+                    )
                 ) {
-                    Text("Pulse Once", color = AccentBlueBright, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (isPcRunning) "Pulse Anyway" else "Pulse Once",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             },
             dismissButton = {
@@ -373,19 +395,6 @@ fun DashboardScreen(
                             pulse = isAwaitingInitialData && !isInitialServerError || state.online,
                             pulseAlpha = pulseAlpha
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill(
-                                label = "QoS 2",
-                                color = AccentBlueBright,
-                                background = AccentBlueTint
-                            )
-                            StatusPill(
-                                label = "AES-256",
-                                color = TextSecondary,
-                                background = SurfaceElevated,
-                                icon = Icons.Rounded.Shield
-                            )
-                        }
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -712,7 +721,8 @@ fun DashboardScreen(
                                             enabled = isEnabled,
                                             role = Role.Button,
                                             onClick = {
-                                                if (uiState.safetyConfirmEnabled) {
+                                                // Always confirm when PC is ON, regardless of the toggle setting.
+                                                if (uiState.safetyConfirmEnabled || isPcRunning) {
                                                     showConfirmDialog = true
                                                 } else {
                                                     onPowerPress()
@@ -771,7 +781,7 @@ fun DashboardScreen(
                     } else {
                         "Relay energized — holding switch"
                     }
-                    uiState.isSendingPower || state.commandInProgress -> "Dispatching via MQTT QoS 2..."
+                    uiState.isSendingPower || state.commandInProgress -> "Sending command..."
                     uiState.cooldownRemainingMs > 0L ->
                         "Cooldown ready in ${((uiState.cooldownRemainingMs + 999L) / 1000L)}s"
                     isForceShutdownMode && isHoldingForceShutdown ->
@@ -904,7 +914,7 @@ fun DashboardScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "Guards against accidental taps",
+                                text = "Always asks when PC is ON; guards OFF taps",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextMuted
                             )
@@ -1155,28 +1165,6 @@ fun DashboardScreen(
                     }
                 }
             }
-        }
-
-        // Quiet security footer
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Shield,
-                contentDescription = null,
-                tint = TextMuted,
-                modifier = Modifier.size(12.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "End-to-end AES-256-GCM • 30-day rolling JWT session",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
-            )
         }
     }
 }
