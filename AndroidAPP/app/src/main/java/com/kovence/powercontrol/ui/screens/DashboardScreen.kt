@@ -2,6 +2,7 @@ package com.kovence.powercontrol.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -63,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,6 +89,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kovence.powercontrol.R
 import com.kovence.powercontrol.data.CommandRecord
@@ -133,18 +137,6 @@ fun DashboardScreen(
     var isHoldingForceShutdown by remember { mutableStateOf(false) }
     val holdProgress = remember { Animatable(0f) }
     val haptic = LocalHapticFeedback.current
-
-    val pulseTransition = rememberInfiniteTransition(label = "statusPulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-
     val isPcRunning = state.online && state.pcState == PcPowerState.ON
 
     if (showConfirmDialog) {
@@ -259,15 +251,10 @@ fun DashboardScreen(
                         ConnectionStatus.OFFLINE -> "OFFLINE" to AccentRed
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    connColor.copy(
-                                        alpha = if (uiState.connectionStatus == ConnectionStatus.LIVE) pulseAlpha else 1f
-                                    )
-                                )
+                        PulsingDot(
+                            color = connColor,
+                            size = 6.dp,
+                            pulse = uiState.connectionStatus == ConnectionStatus.LIVE
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -392,8 +379,7 @@ fun DashboardScreen(
                                 state.online -> AccentGreenTint
                                 else -> AccentRedTint
                             },
-                            pulse = isAwaitingInitialData && !isInitialServerError || state.online,
-                            pulseAlpha = pulseAlpha
+                            pulse = (isAwaitingInitialData && !isInitialServerError) || state.online
                         )
                     }
 
@@ -422,21 +408,11 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        pcColor.copy(
-                                            alpha = if ((isAwaitingInitialData && !isInitialServerError) ||
-                                                (state.pcState == PcPowerState.ON && state.online)
-                                            ) {
-                                                pulseAlpha
-                                            } else {
-                                                1f
-                                            }
-                                        )
-                                    )
+                            PulsingDot(
+                                color = pcColor,
+                                size = 12.dp,
+                                pulse = (isAwaitingInitialData && !isInitialServerError) ||
+                                    (state.pcState == PcPowerState.ON && state.online)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
@@ -679,33 +655,11 @@ fun DashboardScreen(
                         border = BorderStroke(1.dp, BorderSubtle)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (isForceShutdownMode || holdProgress.value > 0f) {
-                                Canvas(modifier = Modifier.size(154.dp)) {
-                                    val strokePx = 6.dp.toPx()
-                                    val inset = strokePx / 2f
-                                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                                    drawArc(
-                                        color = AccentRed.copy(alpha = if (isEnabled) 0.16f else 0.08f),
-                                        startAngle = -90f,
-                                        sweepAngle = 360f,
-                                        useCenter = false,
-                                        topLeft = Offset(inset, inset),
-                                        size = arcSize,
-                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                                    )
-                                    if (holdProgress.value > 0f) {
-                                        drawArc(
-                                            color = AccentRed,
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * holdProgress.value,
-                                            useCenter = false,
-                                            topLeft = Offset(inset, inset),
-                                            size = arcSize,
-                                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                                        )
-                                    }
-                                }
-                            }
+                            ForceShutdownRing(
+                                holdProgress = holdProgress,
+                                isForceShutdownMode = isForceShutdownMode,
+                                isEnabled = isEnabled
+                            )
 
                             val buttonModifier = Modifier
                                 .size(134.dp)
@@ -768,35 +722,28 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 val forceSec = uiState.selectedForceShutdownMs / 1000
-                val remainingHoldSec = ((1f - holdProgress.value) * uiState.selectedForceShutdownMs / 1000f)
-                    .coerceAtLeast(0f)
-                val caption = when {
-                    isInitialServerError -> "Waiting for server connection..."
-                    isAwaitingInitialData -> "Syncing device status..."
-                    uiState.connectionStatus != ConnectionStatus.LIVE -> "Disabled — server stream disconnected"
-                    !state.online -> "Disabled — NodeMCU is offline"
-                    state.bootId.isNullOrBlank() -> "Disabled — awaiting device handshake"
-                    state.relayActive -> if (state.lastCommand?.action == "FORCE_SHUTDOWN") {
-                        "Force shutdown active — holding switch"
-                    } else {
-                        "Relay energized — holding switch"
-                    }
-                    uiState.isSendingPower || state.commandInProgress -> "Sending command..."
-                    uiState.cooldownRemainingMs > 0L ->
-                        "Cooldown ready in ${((uiState.cooldownRemainingMs + 999L) / 1000L)}s"
-                    isForceShutdownMode && isHoldingForceShutdown ->
-                        String.format(Locale.US, "Hold %.1fs more — release to cancel", remainingHoldSec)
-                    isForceShutdownMode -> "Press and hold ${forceSec}s to force shutdown"
-                    else -> "Tap once to pulse relay (${uiState.selectedDurationMs} ms)"
-                }
-
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = when {
-                        isForceShutdownMode && isHoldingForceShutdown -> AccentRed
-                        isEnabled -> TextPrimary
-                        else -> TextSecondary
+                PowerCaption(
+                    holdProgress = holdProgress,
+                    selectedForceShutdownMs = uiState.selectedForceShutdownMs,
+                    isHoldingForceShutdown = isHoldingForceShutdown,
+                    isForceShutdownMode = isForceShutdownMode,
+                    isEnabled = isEnabled,
+                    baseCaption = when {
+                        isInitialServerError -> "Waiting for server connection..."
+                        isAwaitingInitialData -> "Syncing device status..."
+                        uiState.connectionStatus != ConnectionStatus.LIVE -> "Disabled — server stream disconnected"
+                        !state.online -> "Disabled — NodeMCU is offline"
+                        state.bootId.isNullOrBlank() -> "Disabled — awaiting device handshake"
+                        state.relayActive -> if (state.lastCommand?.action == "FORCE_SHUTDOWN") {
+                            "Force shutdown active — holding switch"
+                        } else {
+                            "Relay energized — holding switch"
+                        }
+                        uiState.isSendingPower || state.commandInProgress -> "Sending command..."
+                        uiState.cooldownRemainingMs > 0L ->
+                            "Cooldown ready in ${((uiState.cooldownRemainingMs + 999L) / 1000L)}s"
+                        isForceShutdownMode -> "Press and hold ${forceSec}s to force shutdown"
+                        else -> "Tap once to pulse relay (${uiState.selectedDurationMs} ms)"
                     }
                 )
 
@@ -1227,13 +1174,110 @@ private fun IconWell(
 }
 
 @Composable
+private fun PulsingDot(
+    color: Color,
+    size: Dp,
+    pulse: Boolean
+) {
+    val alpha = if (pulse) {
+        val transition = rememberInfiniteTransition(label = "dotPulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dotAlpha"
+        )
+        animated
+    } else {
+        1f
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { this.alpha = alpha }
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
+private fun ForceShutdownRing(
+    holdProgress: Animatable<Float, AnimationVector1D>,
+    isForceShutdownMode: Boolean,
+    isEnabled: Boolean
+) {
+    // Reading holdProgress.value exclusively inside Canvas draw phase avoids parent recompositions.
+    Canvas(modifier = Modifier.size(154.dp)) {
+        val progress = holdProgress.value
+        if (!isForceShutdownMode && progress <= 0f) return@Canvas
+        val strokePx = 6.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+        drawArc(
+            color = AccentRed.copy(alpha = if (isEnabled) 0.16f else 0.08f),
+            startAngle = -90f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+        if (progress > 0f) {
+            drawArc(
+                color = AccentRed,
+                startAngle = -90f,
+                sweepAngle = 360f * progress,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PowerCaption(
+    holdProgress: Animatable<Float, AnimationVector1D>,
+    selectedForceShutdownMs: Int,
+    isHoldingForceShutdown: Boolean,
+    isForceShutdownMode: Boolean,
+    isEnabled: Boolean,
+    baseCaption: String
+) {
+    // Quantize countdown to 0.1s increments so text recomposes at most 10 Hz during hold.
+    val remainingTenths by remember(holdProgress, selectedForceShutdownMs, isHoldingForceShutdown) {
+        derivedStateOf {
+            if (!isHoldingForceShutdown) -1
+            else (((1f - holdProgress.value) * selectedForceShutdownMs) / 100f).toInt().coerceAtLeast(0)
+        }
+    }
+    val text = if (isForceShutdownMode && isHoldingForceShutdown && remainingTenths >= 0) {
+        String.format(Locale.US, "Hold %.1fs more — release to cancel", remainingTenths / 10f)
+    } else {
+        baseCaption
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = when {
+            isForceShutdownMode && isHoldingForceShutdown -> AccentRed
+            isEnabled -> TextPrimary
+            else -> TextSecondary
+        }
+    )
+}
+
+@Composable
 private fun StatusPill(
     label: String,
     color: Color,
     background: Color,
     icon: ImageVector? = null,
-    pulse: Boolean = false,
-    pulseAlpha: Float = 1f
+    pulse: Boolean = false
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
@@ -1252,12 +1296,7 @@ private fun StatusPill(
                     modifier = Modifier.size(12.dp)
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(color.copy(alpha = if (pulse) pulseAlpha else 1f))
-                )
+                PulsingDot(color = color, size = 6.dp, pulse = pulse)
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
@@ -1565,9 +1604,12 @@ private fun CommandRow(cmd: CommandRecord) {
     }
 }
 
+private val CLOCK_FORMATTER: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+    SimpleDateFormat("h:mm:ss a", Locale.US)
+}
+
 private fun formatClockTime(epochMs: Long): String {
-    val fmt = SimpleDateFormat("h:mm:ss a", Locale.US)
-    return fmt.format(Date(epochMs))
+    return CLOCK_FORMATTER.get()?.format(Date(epochMs)).orEmpty()
 }
 
 private fun formatUptime(seconds: Long): String {

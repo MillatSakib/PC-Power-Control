@@ -572,12 +572,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startCooldownTicker(initialMs: Long) {
-        cooldownJob?.cancel()
         if (initialMs <= 0L) {
-            _uiState.update { it.copy(cooldownRemainingMs = 0L) }
+            if (cooldownJob != null) {
+                cooldownJob?.cancel()
+                cooldownJob = null
+            }
+            if (_uiState.value.cooldownRemainingMs != 0L) {
+                _uiState.update { it.copy(cooldownRemainingMs = 0L) }
+            }
             return
         }
 
+        cooldownJob?.cancel()
         val endAt = System.currentTimeMillis() + initialMs
         cooldownJob = viewModelScope.launch {
             while (isActive) {

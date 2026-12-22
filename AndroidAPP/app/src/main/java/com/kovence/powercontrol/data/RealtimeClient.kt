@@ -24,6 +24,7 @@ class RealtimeClient(
 ) {
     private var webSocket: WebSocket? = null
     private var activeSession: AuthSession? = null
+    private var cachedSessionKey: ByteArray? = null
     private var shouldRun = false
     private var authenticated = false
     private var authRejectedHandled = false
@@ -35,6 +36,7 @@ class RealtimeClient(
         if (shouldRun && activeSession?.token == session.token && activeSession?.sessionId == session.sessionId) return
         stop()
         activeSession = session
+        cachedSessionKey = EnvelopeCrypto.hexToBytes(session.sessionKeyHex)
         shouldRun = true
         authRejectedHandled = false
         reconnectAttempt = 0
@@ -51,6 +53,7 @@ class RealtimeClient(
         webSocket?.close(1000, "Client stopped")
         webSocket = null
         activeSession = null
+        cachedSessionKey = null
     }
 
     fun requestState() {
@@ -112,10 +115,11 @@ class RealtimeClient(
                     return
                 }
 
+                val sessionKey = cachedSessionKey ?: return
                 val decrypted = try {
                     EnvelopeCrypto.decrypt(
                         envelope = envelope,
-                        key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+                        key = sessionKey,
                         expectedKeyId = session.sessionId,
                         aad = EnvelopeCrypto.buildWsAad("s2c", "msg")
                     )
@@ -171,10 +175,11 @@ class RealtimeClient(
 
     private fun handleAuthResponse(ws: WebSocket, session: AuthSession, envelope: JSONObject) {
         // First try decrypting auth_ok with the per-session key.
+        val sessionKey = cachedSessionKey ?: EnvelopeCrypto.hexToBytes(session.sessionKeyHex)
         val okMsg = try {
             EnvelopeCrypto.decrypt(
                 envelope = envelope,
-                key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+                key = sessionKey,
                 expectedKeyId = session.sessionId,
                 aad = EnvelopeCrypto.buildWsAad("s2c", "msg")
             )
@@ -232,6 +237,7 @@ class RealtimeClient(
     }
 
     private fun sendEncryptedSessionMessage(ws: WebSocket, session: AuthSession, payload: JSONObject) {
+        val sessionKey = cachedSessionKey ?: EnvelopeCrypto.hexToBytes(session.sessionKeyHex)
         try {
             val withMeta = JSONObject(payload.toString()).apply {
                 put("ts", apiClient.currentServerTimeMs())
@@ -239,7 +245,7 @@ class RealtimeClient(
             }
             val envelope = EnvelopeCrypto.encrypt(
                 payload = withMeta,
-                key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+                key = sessionKey,
                 keyId = session.sessionId,
                 aad = EnvelopeCrypto.buildWsAad("c2s", "msg")
             )
