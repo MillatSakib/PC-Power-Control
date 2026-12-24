@@ -42,12 +42,12 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 |---|---|---|---|---|
 | `A0` | **Left Pin 1** | Junction (LDR Leg 2 + `10 kΩ` Leg 1) | Blue | Analog ADC input (`0–1023`) |
 | `G` (`GND`) | **Left Pin 2** | `10 kΩ` Resistor (`1/4W`) Leg 2 | Black | Pull-down resistor (brown–black–orange–gold) |
-| `VU` (`5V USB`) | **Left Pin 3** | Relay `VCC` | Red | 5V supply from Micro-USB for 5V relay module |
 | `3V` (`3.3V`) | **Left Pin 11** | LDR Leg 1 | Red | Place LDR directly over PC Power LED |
-| `D2` (`GPIO4`) | **Right Pin 3** | Power Relay `IN1` (`Ch 1`) | Orange | Safe boot pin (no reset glitch); active-LOW default |
-| `G` (`GND`) | **Right Pin 7** | Relay `GND` (shared) | Black | Shared ground |
+| `D2` (`GPIO4`) | **Right Pin 3** | Relay 1 Power `IN1` (`Ch 1`) | Orange | Safe boot pin (no reset glitch); active-LOW default |
+| `3V` (`3.3V`) | **Right Pin 6** | **Relay 1 `VCC` + Relay 2 `VCC` (shared)** | Red | `3.3V` supply (`VU`/5V unused — prevents optocoupled active-LOW relay latching ON!) |
+| `G` (`GND`) | **Right Pin 7** | **Relay 1 `GND` + Relay 2 `GND` (shared)** | Black | Shared ground for both relay modules |
 | `D5` (`GPIO14`) | **Right Pin 8** | Optional Reset Push Switch / Jumper (to `G` / Right Pin 7) | Purple | Hold `2s` AP ON, `5s` Hotspot reset, `10s` full Wi-Fi reset (built-in `FLASH`/`D3` works too!) |
-| `D6` (`GPIO12`) | **Right Pin 9** | Restart Relay `IN2` (`Ch 2`, same Active-LOW type) | Amber | Shares `5V VU`, `GND`, mutex & `2s` cooldown with `D2`; `COM`/`NO` → motherboard `RESET_SW` |
+| `D6` (`GPIO12`) | **Right Pin 9** | Relay 2 Restart `IN2` (`Ch 2`, same Active-LOW type) | Amber | Shares `3V` (R-Pin 6), `G` (R-Pin 7), mutex & `2s` cooldown with `D2`; `COM`/`NO` → motherboard `RESET_SW` |
 | `D7` (`GPIO13`) | **Right Pin 10** | **PC817 Pin 4 (`C`)** — UPS Digital Input (`10s` outage / `2s` low-batt, `±500ms`) | Sky Blue | Internal `INPUT_PULLUP`, active-LOW (no code change needed). Optional external `4.7–10kΩ` pull-up to `3V` for noisy UPS environments. |
 | `G` (`GND`) | **Right Pin 14** | **PC817 Pin 3 (`E`)** — Optocoupler Emitter | Black | **NodeMCU side only** — keep **separate** from UPS GND for full galvanic isolation! |
 | **PC817 Pins 1 (`A`) & 2 (`K`)** | 4-Pin DIP | UPS Signal `+` via series resistor `R` (`A`) & **UPS GND (`-`)** (`K`) | Amber / Slate | `R` (`~4–6 mA`): `3.3V→330–470Ω`, `5V→680Ω–1kΩ`, `12V→1.8–2.2kΩ`, `24V→4.7kΩ`. AC signals need `1N4148` or `PC814`. |

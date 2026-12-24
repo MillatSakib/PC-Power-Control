@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1060" viewBox="0 0 1600 1060">
+<svg xmlns="http://www.w3.org/2000/svg" width="1660" height="1110" viewBox="0 0 1660 1110">
   <defs>
     <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.1" fill="#CBD5E1"/>
@@ -15,13 +15,21 @@
       <stop offset="50%" stop-color="#94A3B8"/>
       <stop offset="100%" stop-color="#64748B"/>
     </linearGradient>
-    <linearGradient id="relayGrad" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="relayBlueGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#2563EB"/>
       <stop offset="100%" stop-color="#1D4ED8"/>
     </linearGradient>
-    <linearGradient id="relayCubeGrad" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="relayBlueCube" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#60A5FA"/>
       <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="relayAmberGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D97706"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="relayAmberCube" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#D97706"/>
     </linearGradient>
     <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
@@ -32,410 +40,475 @@
   </defs>
 
   <!-- Background -->
-  <rect width="1600" height="1060" fill="#F8FAFC"/>
-  <rect width="1600" height="1060" fill="url(#dotGrid)"/>
+  <rect width="1660" height="1110" fill="#F8FAFC"/>
+  <rect width="1660" height="1110" fill="url(#dotGrid)"/>
 
   <!-- Header -->
-  <text x="800" y="54" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0F172A" letter-spacing="-0.5">NodeMCU v3 (HW-625) — Full PC Power, Restart &amp; PC817 UPS Wiring Diagram</text>
-  <text x="800" y="84" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14.8" font-weight="500" fill="#475569">Exact LoLin CH340 15-pin per side layout  •  D2 Power Relay  •  D6 Restart Relay  •  D7 + PC817 Optocoupler (Isolated UPS)  •  D5 Reset Switch</text>
+  <text x="830" y="54" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0F172A" letter-spacing="-0.5">NodeMCU v3 (HW-625) — Dual Relay (3V), LDR &amp; PC817 UPS Wiring Diagram</text>
+  <text x="830" y="84" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14.6" font-weight="500" fill="#475569">Exact LoLin CH340 15-pin per side  •  D2 Power Relay  •  D6 Restart Relay  •  Both Powered from 3V (VU Unused)  •  D7 + PC817 UPS  •  D5 Reset</text>
 
-  <!-- ======================== ZERO-CROSSING WIRES ======================== -->
+  <!-- ======================== WIRES ======================== -->
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <!-- 1. VU (5V USB, L-Pin 3, y=296) -> top highway -> Ch1 Relay VCC (y=232) -->
-    <path d="M 656 296 L 560 296 L 560 120 L 1020 120 L 1020 232 L 1080 232" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 656 296 L 560 296 L 560 120 L 1020 120 L 1020 232 L 1080 232" stroke="#DC2626" stroke-width="4.2"/>
+    <!-- LEFT SIDE WIRES -->
+    <!-- A0 (L-Pin 1, y=218) -> LDR/10k junction (y=460) -->
+    <path d="M 666 218 L 404 218 L 404 460 L 372 460" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 666 218 L 404 218 L 404 460 L 372 460" stroke="#2563EB" stroke-width="4.2"/>
 
-    <!-- 2. D2 (GPIO4, R-Pin 3, y=296) -> Ch1 Power Relay IN (y=296, straight horizontal) -->
-    <path d="M 944 296 L 1080 296" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 944 296 L 1080 296" stroke="#EA580C" stroke-width="4.2"/>
+    <!-- G (L-Pin 2, y=253) -> Bottom of 10k resistor (y=662) -->
+    <path d="M 666 253 L 452 253 L 452 662 L 372 662" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 666 253 L 452 253 L 452 662 L 372 662" stroke="#1E293B" stroke-width="4.2"/>
 
-    <!-- 3. G (GND, R-Pin 7, y=436) -> up -> Ch1 Power Relay GND (y=356) -->
-    <path d="M 944 436 L 994 436 L 994 356 L 1080 356" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 944 436 L 994 436 L 994 356 L 1080 356" stroke="#1E293B" stroke-width="4.2"/>
+    <!-- 3V (L-Pin 11, y=568) -> Bottom highway -> Top of LDR (y=320) -->
+    <path d="M 666 568 L 520 568 L 520 738 L 42 738 L 42 320 L 70 320" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 666 568 L 520 568 L 520 738 L 42 738 L 42 320 L 70 320" stroke="#DC2626" stroke-width="4.2"/>
 
-    <!-- 4. Ch1 Relay Dry Contacts (COM/NO) -> PWR_SW (straight horizontal) -->
-    <path d="M 1300 248 L 1362 248" stroke="#0D9488" stroke-width="4.2"/>
-    <path d="M 1300 318 L 1362 318" stroke="#0D9488" stroke-width="4.2"/>
+    <!-- RIGHT SIDE WIRES (clean bus layout) -->
+    <!-- Optional D5 (R-Pin 8, y=463) -> Reset Switch card (y=634) [drawn behind D6 bridge] -->
+    <path d="M 954 463 L 1002 463 L 1002 634 L 1130 634" stroke="#FFFFFF" stroke-width="7"/>
+    <path d="M 954 463 L 1002 463 L 1002 634 L 1130 634" stroke="#7C3AED" stroke-width="3.6" stroke-dasharray="7 5"/>
 
-    <!-- 5. Optional D5 (GPIO14, R-Pin 8, y=471) -> Reset Push Switch (D5 <-> G) -->
-    <path d="M 944 471 L 1080 471" stroke="#FFFFFF" stroke-width="7"/>
-    <path d="M 944 471 L 1080 471" stroke="#7C3AED" stroke-width="3.6" stroke-dasharray="7 5"/>
+    <!-- D7 (R-Pin 10, y=533) -> PC817 Pin 4 Collector (y=776) -->
+    <path d="M 954 533 L 986 533 L 986 776 L 1130 776" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 533 L 986 533 L 986 776 L 1130 776" stroke="#0284C7" stroke-width="4"/>
 
-    <!-- 6. D6 (GPIO12, R-Pin 9, y=506) -> Restart Relay (same Active-LOW) -->
-    <path d="M 944 506 L 1034 506 L 1034 562 L 1080 562" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 944 506 L 1034 506 L 1034 562 L 1080 562" stroke="#D97706" stroke-width="4.2"/>
+    <!-- G (R-Pin 14, y=673) -> PC817 Pin 3 Emitter (y=822) -->
+    <path d="M 954 673 L 970 673 L 970 822 L 1130 822" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 673 L 970 673 L 970 822 L 1130 822" stroke="#1E293B" stroke-width="4"/>
 
-    <!-- 7. D7 (GPIO13, R-Pin 10, y=541) -> PC817 Pin 4 Collector (y=720) -->
-    <path d="M 944 541 L 1010 541 L 1010 720 L 1080 720" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 944 541 L 1010 541 L 1010 720 L 1080 720" stroke="#0284C7" stroke-width="4"/>
+    <!-- D2 (R-Pin 3, y=288) -> Relay 1 Power IN (y=208) -->
+    <path d="M 954 288 L 1024 288 L 1024 208 L 1130 208" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 288 L 1024 288 L 1024 208 L 1130 208" stroke="#EA580C" stroke-width="4.2"/>
 
-    <!-- 8. G (GND, R-Pin 14, y=681) -> PC817 Pin 3 Emitter (y=766) [ZERO CROSSING!] -->
-    <path d="M 944 681 L 986 681 L 986 766 L 1080 766" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 944 681 L 986 681 L 986 766 L 1080 766" stroke="#1E293B" stroke-width="4"/>
+    <!-- D6 (R-Pin 9, y=498) -> Relay 2 Restart IN (y=548) [white halo jumps dashed D5] -->
+    <path d="M 954 498 L 1022 498 L 1022 548 L 1130 548" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 498 L 1022 498 L 1022 548 L 1130 548" stroke="#D97706" stroke-width="4.2"/>
 
-    <!-- 9. A0 (ADC, L-Pin 1, y=226) -> LDR/10k junction dot -->
-    <path d="M 656 226 L 396 226 L 396 466 L 372 466" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 656 226 L 396 226 L 396 466 L 372 466" stroke="#2563EB" stroke-width="4.2"/>
+    <!-- 3V (R-Pin 6, y=393) -> Shared 3.3V bus feeding BOTH Relay 1 VCC (y=264) & Relay 2 VCC (y=446) -->
+    <path d="M 954 393 L 1056 393" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1056 264 L 1056 446" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1056 264 L 1130 264" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1056 446 L 1130 446" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 393 L 1056 393" stroke="#DC2626" stroke-width="4.2"/>
+    <path d="M 1056 264 L 1056 446" stroke="#DC2626" stroke-width="4.2"/>
+    <path d="M 1056 264 L 1130 264" stroke="#DC2626" stroke-width="4.2"/>
+    <path d="M 1056 446 L 1130 446" stroke="#DC2626" stroke-width="4.2"/>
 
-    <!-- 10. G (GND, L-Pin 2, y=261) -> Bottom of 10k resistor -->
-    <path d="M 656 261 L 444 261 L 444 668 L 372 668" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 656 261 L 444 261 L 444 668 L 372 668" stroke="#1E293B" stroke-width="4.2"/>
+    <!-- G (R-Pin 7, y=428) -> Shared GND bus feeding BOTH Relay 1 GND (y=316) & Relay 2 GND (y=496) -->
+    <path d="M 954 428 L 1084 428" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1084 316 L 1084 496" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1084 316 L 1130 316" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 1084 496 L 1130 496" stroke="#FFFFFF" stroke-width="8"/>
+    <path d="M 954 428 L 1084 428" stroke="#1E293B" stroke-width="4.2"/>
+    <path d="M 1084 316 L 1084 496" stroke="#1E293B" stroke-width="4.2"/>
+    <path d="M 1084 316 L 1130 316" stroke="#1E293B" stroke-width="4.2"/>
+    <path d="M 1084 496 L 1130 496" stroke="#1E293B" stroke-width="4.2"/>
 
-    <!-- 11. 3V (3.3V, L-Pin 11, y=576) -> Bottom highway -> Top of LDR -->
-    <path d="M 656 576 L 516 576 L 516 742 L 42 742 L 42 326 L 70 326" stroke="#FFFFFF" stroke-width="8"/>
-    <path d="M 656 576 L 516 576 L 516 742 L 42 742 L 42 326 L 70 326" stroke="#DC2626" stroke-width="4.2"/>
+    <!-- Relay 1 Dry Contacts (COM/NO) -> PC PWR_SW -->
+    <path d="M 1346 218 L 1412 218" stroke="#0D9488" stroke-width="4.2"/>
+    <path d="M 1346 286 L 1412 286" stroke="#0D9488" stroke-width="4.2"/>
+
+    <!-- Relay 2 Dry Contacts (COM/NO) -> PC RESET_SW -->
+    <path d="M 1346 458 L 1412 458" stroke="#0D9488" stroke-width="4.2"/>
+    <path d="M 1346 526 L 1412 526" stroke="#0D9488" stroke-width="4.2"/>
   </g>
 
+  <!-- Shared bus junction dots -->
+  <circle cx="1056" cy="393" r="5.5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.6"/>
+  <circle cx="1084" cy="428" r="5.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.6"/>
+
   <!-- Wire floating labels -->
-  <g font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="11.2" font-weight="700">
-    <rect x="698" y="106" width="208" height="26" rx="13" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
-    <text x="802" y="123" text-anchor="middle" fill="#B91C1C">VU (L-Pin 3) → 5V Relay VCC</text>
+  <g font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="10.8" font-weight="700">
+    <!-- Left labels -->
+    <rect x="414" y="188" width="142" height="24" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+    <text x="485" y="204" text-anchor="middle" fill="#1D4ED8">A0 (ADC • L-Pin 1)</text>
 
-    <rect x="974" y="264" width="98" height="22" rx="11" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.2"/>
-    <text x="1023" y="279" text-anchor="middle" font-size="10.2" fill="#C2410C">D2 (GPIO4) IN1</text>
+    <rect x="460" y="446" width="96" height="22" rx="11" fill="#F1F5F9" stroke="#334155" stroke-width="1.2"/>
+    <text x="508" y="461" text-anchor="middle" font-size="10.2" fill="#0F172A">GND (L-Pin 2)</text>
 
-    <rect x="976" y="394" width="94" height="22" rx="11" fill="#F1F5F9" stroke="#334155" stroke-width="1.2"/>
-    <text x="1023" y="409" text-anchor="middle" font-size="10.2" fill="#0F172A">GND (R-Pin 7)</text>
+    <rect x="196" y="724" width="218" height="25" rx="12.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+    <text x="305" y="740.5" text-anchor="middle" fill="#B91C1C">3V (L-Pin 11) → 3.3V LDR Supply</text>
 
-    <rect x="992" y="692" width="84" height="20" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.1"/>
-    <text x="1034" y="705.5" text-anchor="middle" font-size="9.4" fill="#0369A1">D7 → Pin 4</text>
+    <!-- Right labels -->
+    <rect x="976" y="176" width="118" height="22" rx="11" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.2"/>
+    <text x="1035" y="191" text-anchor="middle" font-size="9.8" fill="#C2410C">D2 (GPIO4) → IN1</text>
 
-    <rect x="992" y="772" width="84" height="20" rx="10" fill="#F1F5F9" stroke="#334155" stroke-width="1.1"/>
-    <text x="1034" y="785.5" text-anchor="middle" font-size="9.4" fill="#0F172A">G → Pin 3</text>
+    <rect x="1028" y="232" width="96" height="21" rx="10.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+    <text x="1076" y="246" text-anchor="middle" font-size="9.3" fill="#B91C1C">3V (R6) → VCC</text>
 
-    <rect x="408" y="196" width="140" height="24" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
-    <text x="478" y="212" text-anchor="middle" fill="#1D4ED8">A0 (ADC • L-Pin 1)</text>
+    <rect x="1030" y="346" width="94" height="21" rx="10.5" fill="#F1F5F9" stroke="#334155" stroke-width="1.1"/>
+    <text x="1077" y="360" text-anchor="middle" font-size="9.3" fill="#0F172A">G (R7) → GND</text>
 
-    <rect x="200" y="728" width="210" height="25" rx="12.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
-    <text x="305" y="744.5" text-anchor="middle" fill="#B91C1C">3V (L-Pin 11) → 3.3V Supply</text>
+    <rect x="1008" y="556" width="116" height="21" rx="10.5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.1"/>
+    <text x="1066" y="570" text-anchor="middle" font-size="9.3" fill="#92400E">D6 (GPIO12) → IN2</text>
 
-    <rect x="448" y="454" width="96" height="22" rx="11" fill="#F1F5F9" stroke="#334155" stroke-width="1.2"/>
-    <text x="496" y="469" text-anchor="middle" fill="#0F172A">GND (L-Pin 2)</text>
+    <rect x="1006" y="610" width="94" height="20" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.1"/>
+    <text x="1053" y="623.5" text-anchor="middle" font-size="9.2" fill="#5B21B6">D5 (GPIO14)</text>
+
+    <rect x="1012" y="751" width="96" height="20" rx="10" fill="#F0F9FF" stroke="#0284C7" stroke-width="1.1"/>
+    <text x="1060" y="764.5" text-anchor="middle" font-size="9.3" fill="#0369A1">D7 → Pin 4 (C)</text>
+
+    <rect x="1012" y="828" width="96" height="20" rx="10" fill="#F1F5F9" stroke="#334155" stroke-width="1.1"/>
+    <text x="1060" y="841.5" text-anchor="middle" font-size="9.3" fill="#0F172A">G → Pin 3 (E)</text>
   </g>
 
   <!-- ======================== CENTER: NODEMCU v3 (HW-625) ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="630" y="166" width="340" height="632" rx="22" fill="url(#pcbGrad)" stroke="#334155" stroke-width="2.5"/>
+    <rect x="640" y="158" width="340" height="632" rx="22" fill="url(#pcbGrad)" stroke="#334155" stroke-width="2.5"/>
   </g>
 
   <!-- Corner mounting holes -->
-  <circle cx="652" cy="188" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
-  <circle cx="948" cy="188" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
-  <circle cx="652" cy="776" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
-  <circle cx="948" cy="776" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
+  <circle cx="662" cy="180" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
+  <circle cx="958" cy="180" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
+  <circle cx="662" cy="768" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
+  <circle cx="958" cy="768" r="8" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
 
   <!-- Top Wi-Fi Meander Antenna -->
-  <path d="M 744 218 L 744 188 L 762 188 L 762 210 L 780 210 L 780 188 L 798 188 L 798 210 L 816 210 L 816 188 L 834 188 L 834 210 L 856 210 L 856 188"
+  <path d="M 754 210 L 754 180 L 772 180 L 772 202 L 790 202 L 790 180 L 808 180 L 808 202 L 826 202 L 826 180 L 844 180 L 844 202 L 866 202 L 866 180"
         fill="none" stroke="#FBBF24" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
-  <text x="800" y="159" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#64748B" letter-spacing="0.8">▲ WI-FI ANTENNA (TOP)</text>
+  <text x="810" y="148" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#64748B" letter-spacing="0.8">▲ WI-FI ANTENNA (TOP)</text>
 
   <!-- ESP-12E Metallic Shield -->
-  <rect x="726" y="232" width="148" height="170" rx="8" fill="url(#shieldGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
-  <text x="800" y="302" text-anchor="middle" font-family="Inter, sans-serif" font-size="19" font-weight="800" fill="#0F172A">ESP-12E</text>
-  <text x="800" y="324" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#1E293B">Wi-Fi • 2.4 GHz</text>
-  <text x="800" y="346" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#334155">160 MHz • 4MB</text>
-  <circle cx="854" cy="252" r="6" fill="#38BDF8"/>
-  <circle cx="854" cy="252" r="11" fill="#38BDF8" opacity="0.28"/>
+  <rect x="736" y="224" width="148" height="170" rx="8" fill="url(#shieldGrad)" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="810" y="294" text-anchor="middle" font-family="Inter, sans-serif" font-size="19" font-weight="800" fill="#0F172A">ESP-12E</text>
+  <text x="810" y="316" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#1E293B">Wi-Fi • 2.4 GHz</text>
+  <text x="810" y="338" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#334155">160 MHz • 4MB</text>
+  <circle cx="864" cy="244" r="6" fill="#38BDF8"/>
+  <circle cx="864" cy="244" r="11" fill="#38BDF8" opacity="0.28"/>
 
   <!-- Silkscreen -->
-  <text x="800" y="438" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#F8FAFC" letter-spacing="0.4">NodeMCU v3</text>
-  <text x="800" y="458" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#60A5FA">HW-625  •  LoLin</text>
+  <text x="810" y="430" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#F8FAFC" letter-spacing="0.4">NodeMCU v3</text>
+  <text x="810" y="450" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#60A5FA">HW-625  •  LoLin</text>
 
   <!-- AMS1117 & CH340G -->
-  <rect x="760" y="486" width="80" height="50" rx="5" fill="#090D16" stroke="#475569" stroke-width="1.5"/>
-  <text x="800" y="515" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#94A3B8">AMS1117</text>
+  <rect x="770" y="478" width="80" height="50" rx="5" fill="#090D16" stroke="#475569" stroke-width="1.5"/>
+  <text x="810" y="507" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" fill="#94A3B8">AMS1117</text>
 
-  <rect x="752" y="582" width="96" height="80" rx="5" fill="#090D16" stroke="#475569" stroke-width="1.5"/>
-  <text x="800" y="626" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#94A3B8">CH340G</text>
+  <rect x="762" y="574" width="96" height="80" rx="5" fill="#090D16" stroke="#475569" stroke-width="1.5"/>
+  <text x="810" y="618" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#94A3B8">CH340G</text>
 
   <!-- RST & FLASH Buttons -->
-  <rect x="716" y="704" width="38" height="24" rx="5" fill="#334155" stroke="#94A3B8" stroke-width="1.2"/>
-  <circle cx="735" cy="716" r="5" fill="#E2E8F0"/>
-  <text x="735" y="746" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#94A3B8">RST</text>
+  <rect x="726" y="696" width="38" height="24" rx="5" fill="#334155" stroke="#94A3B8" stroke-width="1.2"/>
+  <circle cx="745" cy="708" r="5" fill="#E2E8F0"/>
+  <text x="745" y="738" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#94A3B8">RST</text>
 
-  <rect x="846" y="704" width="38" height="24" rx="5" fill="#334155" stroke="#94A3B8" stroke-width="1.2"/>
-  <circle cx="865" cy="716" r="5" fill="#E2E8F0"/>
-  <text x="865" y="746" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#94A3B8">FLASH</text>
+  <rect x="856" y="696" width="38" height="24" rx="5" fill="#334155" stroke="#94A3B8" stroke-width="1.2"/>
+  <circle cx="875" cy="708" r="5" fill="#E2E8F0"/>
+  <text x="875" y="738" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#94A3B8">FLASH</text>
 
   <!-- Micro-USB Port -->
-  <rect x="760" y="768" width="80" height="36" rx="5" fill="#CBD5E1" stroke="#64748B" stroke-width="2"/>
-  <rect x="774" y="778" width="52" height="12" rx="2" fill="#475569"/>
-  <text x="800" y="822" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#64748B" letter-spacing="0.8">▼ MICRO-USB (BOTTOM)</text>
+  <rect x="770" y="760" width="80" height="36" rx="5" fill="#CBD5E1" stroke="#64748B" stroke-width="2"/>
+  <rect x="784" y="770" width="52" height="12" rx="2" fill="#475569"/>
+  <text x="810" y="814" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#64748B" letter-spacing="0.8">▼ MICRO-USB (BOTTOM)</text>
 
-  <!-- Left 15 Pins -->
-  <circle cx="656" cy="226" r="10.5" fill="#2563EB" opacity="0.22"/><circle cx="656" cy="226" r="6.8" fill="#2563EB" stroke="#2563EB" stroke-width="2"/><circle cx="656" cy="226" r="2.6" fill="#E2E8F0"/><text x="678" y="230.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">A0</text>
-  <circle cx="656" cy="261" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="656" cy="261" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="656" cy="261" r="2.6" fill="#FFFFFF"/><text x="678" y="265.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
-  <circle cx="656" cy="296" r="10.5" fill="#DC2626" opacity="0.22"/><circle cx="656" cy="296" r="6.8" fill="#DC2626" stroke="#DC2626" stroke-width="2"/><circle cx="656" cy="296" r="2.6" fill="#E2E8F0"/><text x="678" y="300.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">VU</text>
-  <circle cx="656" cy="331" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="331" r="2.6" fill="#E2E8F0"/><text x="678" y="335.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S3</text>
-  <circle cx="656" cy="366" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="366" r="2.6" fill="#E2E8F0"/><text x="678" y="370.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S2</text>
-  <circle cx="656" cy="401" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="401" r="2.6" fill="#E2E8F0"/><text x="678" y="405.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S1</text>
-  <circle cx="656" cy="436" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="436" r="2.6" fill="#E2E8F0"/><text x="678" y="440.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">SC</text>
-  <circle cx="656" cy="471" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="471" r="2.6" fill="#E2E8F0"/><text x="678" y="475.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S0</text>
-  <circle cx="656" cy="506" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="506" r="2.6" fill="#E2E8F0"/><text x="678" y="510.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">SK</text>
-  <circle cx="656" cy="541" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="541" r="2.6" fill="#E2E8F0"/><text x="678" y="545.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">G</text>
-  <circle cx="656" cy="576" r="10.5" fill="#DC2626" opacity="0.22"/><circle cx="656" cy="576" r="6.8" fill="#DC2626" stroke="#DC2626" stroke-width="2"/><circle cx="656" cy="576" r="2.6" fill="#E2E8F0"/><text x="678" y="580.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">3V</text>
-  <circle cx="656" cy="611" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="611" r="2.6" fill="#E2E8F0"/><text x="678" y="615.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">EN</text>
-  <circle cx="656" cy="646" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="646" r="2.6" fill="#E2E8F0"/><text x="678" y="650.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">RST</text>
-  <circle cx="656" cy="681" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="681" r="2.6" fill="#E2E8F0"/><text x="678" y="685.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">G</text>
-  <circle cx="656" cy="716" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="656" cy="716" r="2.6" fill="#E2E8F0"/><text x="678" y="720.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">VIN</text>
+  <!-- Left 15 Pins (L-Pin 3 VU is UNUSED / grayed out) -->
+  <circle cx="666" cy="218" r="10.5" fill="#2563EB" opacity="0.22"/><circle cx="666" cy="218" r="6.8" fill="#2563EB" stroke="#2563EB" stroke-width="2"/><circle cx="666" cy="218" r="2.6" fill="#E2E8F0"/><text x="688" y="222.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">A0</text>
+  <circle cx="666" cy="253" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="666" cy="253" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="666" cy="253" r="2.6" fill="#FFFFFF"/><text x="688" y="257.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
+  <circle cx="666" cy="288" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="288" r="2.6" fill="#E2E8F0"/><text x="688" y="292.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">VU</text>
+  <circle cx="666" cy="323" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="323" r="2.6" fill="#E2E8F0"/><text x="688" y="327.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S3</text>
+  <circle cx="666" cy="358" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="358" r="2.6" fill="#E2E8F0"/><text x="688" y="362.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S2</text>
+  <circle cx="666" cy="393" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="393" r="2.6" fill="#E2E8F0"/><text x="688" y="397.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S1</text>
+  <circle cx="666" cy="428" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="428" r="2.6" fill="#E2E8F0"/><text x="688" y="432.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">SC</text>
+  <circle cx="666" cy="463" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="463" r="2.6" fill="#E2E8F0"/><text x="688" y="467.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">S0</text>
+  <circle cx="666" cy="498" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="498" r="2.6" fill="#E2E8F0"/><text x="688" y="502.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">SK</text>
+  <circle cx="666" cy="533" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="533" r="2.6" fill="#E2E8F0"/><text x="688" y="537.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">G</text>
+  <circle cx="666" cy="568" r="10.5" fill="#DC2626" opacity="0.22"/><circle cx="666" cy="568" r="6.8" fill="#DC2626" stroke="#DC2626" stroke-width="2"/><circle cx="666" cy="568" r="2.6" fill="#E2E8F0"/><text x="688" y="572.5" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">3V</text>
+  <circle cx="666" cy="603" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="603" r="2.6" fill="#E2E8F0"/><text x="688" y="607.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">EN</text>
+  <circle cx="666" cy="638" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="638" r="2.6" fill="#E2E8F0"/><text x="688" y="642.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">RST</text>
+  <circle cx="666" cy="673" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="673" r="2.6" fill="#E2E8F0"/><text x="688" y="677.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">G</text>
+  <circle cx="666" cy="708" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="666" cy="708" r="2.6" fill="#E2E8F0"/><text x="688" y="712.5" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">VIN</text>
 
-  <!-- Right 15 Pins -->
-  <circle cx="944" cy="226" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="226" r="2.6" fill="#E2E8F0"/><text x="922" y="230.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D0</text>
-  <circle cx="944" cy="261" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="261" r="2.6" fill="#E2E8F0"/><text x="922" y="265.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D1</text>
-  <circle cx="944" cy="296" r="10.5" fill="#EA580C" opacity="0.22"/><circle cx="944" cy="296" r="6.8" fill="#EA580C" stroke="#EA580C" stroke-width="2"/><circle cx="944" cy="296" r="2.6" fill="#E2E8F0"/><text x="922" y="300.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D2</text>
-  <circle cx="944" cy="331" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="331" r="2.6" fill="#E2E8F0"/><text x="922" y="335.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D3</text>
-  <circle cx="944" cy="366" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="366" r="2.6" fill="#E2E8F0"/><text x="922" y="370.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D4</text>
-  <circle cx="944" cy="401" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="401" r="2.6" fill="#E2E8F0"/><text x="922" y="405.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">3V</text>
-  <circle cx="944" cy="436" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="944" cy="436" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="944" cy="436" r="2.6" fill="#FFFFFF"/><text x="922" y="440.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
-  <circle cx="944" cy="471" r="10.5" fill="#7C3AED" opacity="0.22"/><circle cx="944" cy="471" r="6.8" fill="#7C3AED" stroke="#DDD6FE" stroke-width="2"/><circle cx="944" cy="471" r="2.6" fill="#FFFFFF"/><text x="922" y="475.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D5</text>
-  <circle cx="944" cy="506" r="10.5" fill="#D97706" opacity="0.24"/><circle cx="944" cy="506" r="6.8" fill="#D97706" stroke="#FDE68A" stroke-width="2"/><circle cx="944" cy="506" r="2.6" fill="#FFFFFF"/><text x="922" y="510.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D6</text>
-  <circle cx="944" cy="541" r="10.5" fill="#0284C7" opacity="0.24"/><circle cx="944" cy="541" r="6.8" fill="#0284C7" stroke="#BAE6FD" stroke-width="2"/><circle cx="944" cy="541" r="2.6" fill="#FFFFFF"/><text x="922" y="545.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D7</text>
-  <circle cx="944" cy="576" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="576" r="2.6" fill="#E2E8F0"/><text x="922" y="580.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D8</text>
-  <circle cx="944" cy="611" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="611" r="2.6" fill="#E2E8F0"/><text x="922" y="615.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">RX</text>
-  <circle cx="944" cy="646" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="646" r="2.6" fill="#E2E8F0"/><text x="922" y="650.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">TX</text>
-  <circle cx="944" cy="681" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="944" cy="681" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="944" cy="681" r="2.6" fill="#FFFFFF"/><text x="922" y="685.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
-  <circle cx="944" cy="716" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="944" cy="716" r="2.6" fill="#E2E8F0"/><text x="922" y="720.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">3V</text>
+  <!-- Right 15 Pins (R-Pin 6 3V & R-Pin 7 G feed both relays!) -->
+  <circle cx="954" cy="218" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="218" r="2.6" fill="#E2E8F0"/><text x="932" y="222.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D0</text>
+  <circle cx="954" cy="253" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="253" r="2.6" fill="#E2E8F0"/><text x="932" y="257.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D1</text>
+  <circle cx="954" cy="288" r="10.5" fill="#EA580C" opacity="0.22"/><circle cx="954" cy="288" r="6.8" fill="#EA580C" stroke="#EA580C" stroke-width="2"/><circle cx="954" cy="288" r="2.6" fill="#E2E8F0"/><text x="932" y="292.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D2</text>
+  <circle cx="954" cy="323" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="323" r="2.6" fill="#E2E8F0"/><text x="932" y="327.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D3</text>
+  <circle cx="954" cy="358" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="358" r="2.6" fill="#E2E8F0"/><text x="932" y="362.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D4</text>
+  <circle cx="954" cy="393" r="10.5" fill="#DC2626" opacity="0.28"/><circle cx="954" cy="393" r="6.8" fill="#DC2626" stroke="#FCA5A5" stroke-width="2"/><circle cx="954" cy="393" r="2.6" fill="#FFFFFF"/><text x="932" y="397.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">3V</text>
+  <circle cx="954" cy="428" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="954" cy="428" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="954" cy="428" r="2.6" fill="#FFFFFF"/><text x="932" y="432.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
+  <circle cx="954" cy="463" r="10.5" fill="#7C3AED" opacity="0.22"/><circle cx="954" cy="463" r="6.8" fill="#7C3AED" stroke="#DDD6FE" stroke-width="2"/><circle cx="954" cy="463" r="2.6" fill="#FFFFFF"/><text x="932" y="467.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D5</text>
+  <circle cx="954" cy="498" r="10.5" fill="#D97706" opacity="0.24"/><circle cx="954" cy="498" r="6.8" fill="#D97706" stroke="#FDE68A" stroke-width="2"/><circle cx="954" cy="498" r="2.6" fill="#FFFFFF"/><text x="932" y="502.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D6</text>
+  <circle cx="954" cy="533" r="10.5" fill="#0284C7" opacity="0.24"/><circle cx="954" cy="533" r="6.8" fill="#0284C7" stroke="#BAE6FD" stroke-width="2"/><circle cx="954" cy="533" r="2.6" fill="#FFFFFF"/><text x="932" y="537.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">D7</text>
+  <circle cx="954" cy="568" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="568" r="2.6" fill="#E2E8F0"/><text x="932" y="572.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">D8</text>
+  <circle cx="954" cy="603" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="603" r="2.6" fill="#E2E8F0"/><text x="932" y="607.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">RX</text>
+  <circle cx="954" cy="638" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="638" r="2.6" fill="#E2E8F0"/><text x="932" y="642.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">TX</text>
+  <circle cx="954" cy="673" r="10.5" fill="#94A3B8" opacity="0.32"/><circle cx="954" cy="673" r="6.8" fill="#334155" stroke="#E2E8F0" stroke-width="2"/><circle cx="954" cy="673" r="2.6" fill="#FFFFFF"/><text x="932" y="677.5" text-anchor="end" font-size="13.5" font-weight="700" font-family="ui-monospace, monospace" fill="#FFFFFF">G</text>
+  <circle cx="954" cy="708" r="6.8" fill="#0F172A" stroke="#94A3B8" stroke-width="2"/><circle cx="954" cy="708" r="2.6" fill="#E2E8F0"/><text x="932" y="712.5" text-anchor="end" font-size="13.5" font-weight="500" font-family="ui-monospace, monospace" fill="#94A3B8">3V</text>
 
   <!-- ======================== LEFT: LDR VOLTAGE DIVIDER ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="70" y="232" width="302" height="468" rx="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.8"/>
+    <rect x="70" y="226" width="302" height="468" rx="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.8"/>
   </g>
-  <rect x="70" y="232" width="302" height="54" rx="18" fill="#0F172A"/>
-  <rect x="70" y="260" width="302" height="26" fill="#0F172A"/>
-  <text x="221" y="260" text-anchor="middle" font-family="Inter, sans-serif" font-size="15.5" font-weight="700" fill="#FFFFFF">LDR Voltage Divider</text>
-  <text x="221" y="277" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="#94A3B8">Place LDR directly over PC Power LED</text>
+  <rect x="70" y="226" width="302" height="54" rx="18" fill="#0F172A"/>
+  <rect x="70" y="254" width="302" height="26" fill="#0F172A"/>
+  <text x="221" y="254" text-anchor="middle" font-family="Inter, sans-serif" font-size="15.5" font-weight="700" fill="#FFFFFF">LDR Voltage Divider</text>
+  <text x="221" y="271" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" fill="#94A3B8">Place LDR directly over PC Power LED</text>
 
-  <line x1="70" y1="326" x2="260" y2="326" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="70" cy="326" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="84" y="320" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#B91C1C">3.3V</text>
-  <line x1="260" y1="466" x2="372" y2="466" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="372" cy="466" r="5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5"/>
-  <line x1="260" y1="668" x2="372" y2="668" stroke="#1E293B" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="372" cy="668" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5"/>
+  <line x1="70" y1="320" x2="260" y2="320" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="70" cy="320" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="84" y="314" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#B91C1C">3.3V</text>
+  <line x1="260" y1="460" x2="372" y2="460" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="372" cy="460" r="5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.5"/>
+  <line x1="260" y1="662" x2="372" y2="662" stroke="#1E293B" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="372" cy="662" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5"/>
 
-  <line x1="260" y1="326" x2="260" y2="356" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
-  <line x1="260" y1="428" x2="260" y2="466" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
+  <line x1="260" y1="320" x2="260" y2="350" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/>
+  <line x1="260" y1="422" x2="260" y2="460" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/>
 
-  <circle cx="260" cy="392" r="36" fill="#FEF3C7" stroke="#B45309" stroke-width="3"/>
-  <path d="M 239 378 L 281 378 L 281 388 L 239 388 L 239 398 L 281 398 L 281 408 L 239 408" fill="none" stroke="#92400E" stroke-width="3" stroke-linejoin="round"/>
-  <line x1="176" y1="358" x2="216" y2="378" stroke="#D97706" stroke-width="2.6" marker-end="url(#arrowAmber)"/>
-  <line x1="176" y1="382" x2="216" y2="394" stroke="#D97706" stroke-width="2.6" marker-end="url(#arrowAmber)"/>
-  <text x="150" y="346" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#B45309">PC Power</text>
-  <text x="150" y="362" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#B45309">LED Light</text>
-  <text x="312" y="388" font-family="Inter, sans-serif" font-size="13.5" font-weight="800" fill="#0F172A">LDR</text>
-  <text x="312" y="405" font-family="Inter, sans-serif" font-size="11" fill="#64748B">GL5528</text>
-  <text x="312" y="420" font-family="Inter, sans-serif" font-size="10.5" fill="#64748B">Photores.</text>
+  <circle cx="260" cy="386" r="36" fill="#FEF3C7" stroke="#B45309" stroke-width="3"/>
+  <path d="M 239 372 L 281 372 L 281 382 L 239 382 L 239 392 L 281 392 L 281 402 L 239 402" fill="none" stroke="#92400E" stroke-width="3" stroke-linejoin="round"/>
+  <line x1="176" y1="352" x2="216" y2="372" stroke="#D97706" stroke-width="2.6" marker-end="url(#arrowAmber)"/>
+  <line x1="176" y1="376" x2="216" y2="388" stroke="#D97706" stroke-width="2.6" marker-end="url(#arrowAmber)"/>
+  <text x="150" y="340" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#B45309">PC Power</text>
+  <text x="150" y="356" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#B45309">LED Light</text>
+  <text x="312" y="382" font-family="Inter, sans-serif" font-size="13.5" font-weight="800" fill="#0F172A">LDR</text>
+  <text x="312" y="399" font-family="Inter, sans-serif" font-size="11" fill="#64748B">GL5528</text>
+  <text x="312" y="414" font-family="Inter, sans-serif" font-size="10.5" fill="#64748B">Photores.</text>
 
-  <circle cx="260" cy="466" r="11" fill="#2563EB" opacity="0.22"/>
-  <circle cx="260" cy="466" r="6.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
-  <text x="200" y="460" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">Junction</text>
-  <text x="200" y="476" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">→ A0</text>
+  <circle cx="260" cy="460" r="11" fill="#2563EB" opacity="0.22"/>
+  <circle cx="260" cy="460" r="6.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="200" y="454" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">Junction</text>
+  <text x="200" y="470" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">→ A0</text>
 
-  <line x1="260" y1="466" x2="260" y2="520" stroke="#64748B" stroke-width="4"/>
-  <line x1="260" y1="620" x2="260" y2="668" stroke="#1E293B" stroke-width="4"/>
-  <rect x="242" y="520" width="36" height="100" rx="14" fill="#FDE68A" stroke="#B45309" stroke-width="2.2"/>
-  <rect x="243" y="534" width="34" height="10" fill="#78350F"/>
-  <rect x="243" y="553" width="34" height="10" fill="#0F172A"/>
-  <rect x="243" y="572" width="34" height="10" fill="#EA580C"/>
-  <rect x="243" y="596" width="34" height="8" fill="#CA8A04"/>
-  <text x="158" y="556" text-anchor="middle" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#0F172A">10 kΩ</text>
-  <text x="158" y="574" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#475569">Resistor (1/4W)</text>
-  <text x="158" y="593" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#64748B">Brn • Blk • Org • Gld</text>
-  <circle cx="260" cy="668" r="6" fill="#1E293B"/>
-  <text x="195" y="672" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#334155">to GND</text>
-  <text x="221" y="304" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#475569">Bright LED → Higher A0 (ON ≥ 650, OFF ≤ 450)</text>
+  <line x1="260" y1="460" x2="260" y2="514" stroke="#64748B" stroke-width="4"/>
+  <line x1="260" y1="614" x2="260" y2="662" stroke="#1E293B" stroke-width="4"/>
+  <rect x="242" y="514" width="36" height="100" rx="14" fill="#FDE68A" stroke="#B45309" stroke-width="2.2"/>
+  <rect x="243" y="528" width="34" height="10" fill="#78350F"/>
+  <rect x="243" y="547" width="34" height="10" fill="#0F172A"/>
+  <rect x="243" y="566" width="34" height="10" fill="#EA580C"/>
+  <rect x="243" y="590" width="34" height="8" fill="#CA8A04"/>
+  <text x="158" y="550" text-anchor="middle" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#0F172A">10 kΩ</text>
+  <text x="158" y="568" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#475569">Resistor (1/4W)</text>
+  <text x="158" y="587" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#64748B">Brn • Blk • Org • Gld</text>
+  <circle cx="260" cy="662" r="6" fill="#1E293B"/>
+  <text x="195" y="666" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#334155">to GND</text>
+  <text x="221" y="298" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#475569">Bright LED → Higher A0 (ON ≥ 650, OFF ≤ 450)</text>
 
   <!-- Left Bottom Quick Spec Box -->
   <g filter="url(#cardShadow)">
-    <rect x="70" y="772" width="460" height="142" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.6"/>
+    <rect x="70" y="772" width="490" height="196" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.6"/>
   </g>
-  <rect x="70" y="772" width="460" height="34" rx="16" fill="#1E293B"/>
-  <rect x="70" y="790" width="460" height="16" fill="#1E293B"/>
-  <text x="300" y="794" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.2" font-weight="800" fill="#FFFFFF">Firmware Safety &amp; Timing Highlights</text>
-  <g font-family="Inter, sans-serif" font-size="11.1" fill="#334155">
-    <text x="88" y="828"><tspan font-weight="800" fill="#0F172A">• Relays (D2 / D6):</tspan> Shared mutex + 2s cooldown (never fire together)</text>
-    <text x="88" y="849"><tspan font-weight="800" fill="#0F172A">• UPS (D7):</tspan> INPUT_PULLUP, active-LOW, 50 ms debounce, 60s cooldown</text>
-    <text x="88" y="870"><tspan font-weight="800" fill="#0F172A">• Boot-Safe:</tspan> Held D5 or D7 pin at power-on is ignored until idle</text>
-    <text x="88" y="891"><tspan font-weight="800" fill="#0F172A">• Offline Safe:</tspan> 2s low-batt arms local 2-min graceful Power Pulse</text>
+  <rect x="70" y="772" width="490" height="36" rx="16" fill="#1E293B"/>
+  <rect x="70" y="790" width="490" height="18" fill="#1E293B"/>
+  <text x="315" y="795" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.4" font-weight="800" fill="#FFFFFF">Hardware Power &amp; Safety Highlights</text>
+  <g font-family="Inter, sans-serif" font-size="11.2" fill="#334155">
+    <text x="88" y="832"><tspan font-weight="800" fill="#B91C1C">• 3V Relay Power (VU Unused):</tspan> Avoids optocoupled active-LOW</text>
+    <text x="100" y="850" font-size="10.4" fill="#475569">latching ON from 5V → 3.3V GPIO leak current.</text>
+    <text x="88" y="875"><tspan font-weight="800" fill="#0F172A">• Dual Relays (D2 / D6):</tspan> Shared mutex + 2s cooldown — never</text>
+    <text x="100" y="893" font-size="10.4" fill="#475569">fire simultaneously (500–700 ms; D2 Force SD 4/6/8s).</text>
+    <text x="88" y="918"><tspan font-weight="800" fill="#0F172A">• PC817 UPS (D7):</tspan> INPUT_PULLUP, 50 ms deb., 60s cooldown.</text>
+    <text x="88" y="942"><tspan font-weight="800" fill="#0F172A">• Offline Auto-Off:</tspan> 2s low-batt → local 2-min graceful Power Pulse.</text>
   </g>
 
-  <!-- ======================== RIGHT 1: POWER RELAY (D2) + PWR_SW ======================== -->
+  <!-- ======================== RIGHT 1: RELAY 1 (POWER / D2) + PC PWR_SW ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="1080" y="182" width="220" height="216" rx="16" fill="url(#relayGrad)" stroke="#1E40AF" stroke-width="2"/>
+    <rect x="1130" y="156" width="216" height="196" rx="16" fill="url(#relayBlueGrad)" stroke="#1E40AF" stroke-width="2"/>
   </g>
-  <text x="1190" y="208" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="800" fill="#FFFFFF">Ch 1 • Power Relay</text>
-  <rect x="1146" y="226" width="96" height="122" rx="8" fill="url(#relayCubeGrad)" stroke="#DBEAFE" stroke-width="1.5"/>
-  <text x="1194" y="276" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.2" font-weight="700" fill="#FFFFFF">SRD-05VDC</text>
-  <text x="1194" y="292" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.2" font-weight="700" fill="#FFFFFF">-SL-C</text>
-  <text x="1194" y="320" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="600" fill="#DBEAFE">Active-LOW</text>
-  <circle cx="1082" cy="232" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="1093" y="236" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FFFFFF">VCC</text>
-  <circle cx="1082" cy="296" r="5" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="1093" y="300" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FFFFFF">IN1</text>
-  <circle cx="1082" cy="356" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="1093" y="360" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FFFFFF">GND</text>
-  <rect x="1254" y="226" width="46" height="142" rx="6" fill="#16A34A" stroke="#14532D" stroke-width="1.5"/>
-  <circle cx="1290" cy="248" r="6" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
-  <circle cx="1290" cy="318" r="6" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
-  <circle cx="1290" cy="348" r="5" fill="#CBD5E1" stroke="#475569" stroke-width="1.2"/>
-  <text x="1281" y="252" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.5" font-weight="800" fill="#FFFFFF">COM</text>
-  <text x="1281" y="322" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.5" font-weight="800" fill="#FFFFFF">NO</text>
-  <text x="1281" y="352" text-anchor="end" font-family="ui-monospace, monospace" font-size="9" font-weight="700" fill="#DCFCE7">NC</text>
-  <text x="1190" y="382" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="600" fill="#DBEAFE">NC = Not Connected</text>
+  <text x="1238" y="182" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.2" font-weight="800" fill="#FFFFFF">Relay 1 • Power / Force SD</text>
+  <rect x="1194" y="198" width="92" height="114" rx="8" fill="url(#relayBlueCube)" stroke="#DBEAFE" stroke-width="1.5"/>
+  <text x="1240" y="244" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.8" font-weight="700" fill="#FFFFFF">Active-LOW</text>
+  <text x="1240" y="261" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.6" font-weight="700" fill="#DBEAFE">3V VCC</text>
+  <text x="1240" y="280" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#EFF6FF">500–700 ms</text>
+  <text x="1240" y="294" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#EFF6FF">Force SD: 4–8s</text>
 
+  <circle cx="1132" cy="208" r="5" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="212" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">IN1</text>
+  <circle cx="1132" cy="264" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="268" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">VCC</text>
+  <circle cx="1132" cy="316" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="320" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">GND</text>
+
+  <rect x="1298" y="198" width="48" height="130" rx="6" fill="#16A34A" stroke="#14532D" stroke-width="1.5"/>
+  <circle cx="1336" cy="218" r="5.5" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <circle cx="1336" cy="286" r="5.5" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <circle cx="1336" cy="314" r="4.6" fill="#CBD5E1" stroke="#475569" stroke-width="1.2"/>
+  <text x="1327" y="222" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.2" font-weight="800" fill="#FFFFFF">COM</text>
+  <text x="1327" y="290" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.2" font-weight="800" fill="#FFFFFF">NO</text>
+  <text x="1327" y="318" text-anchor="end" font-family="ui-monospace, monospace" font-size="8.6" font-weight="700" fill="#DCFCE7">NC</text>
+  <text x="1238" y="338" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="600" fill="#DBEAFE">NC = Not Connected</text>
+
+  <!-- PC PWR_SW Box -->
   <g filter="url(#cardShadow)">
-    <rect x="1362" y="182" width="194" height="216" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+    <rect x="1412" y="156" width="194" height="196" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
   </g>
-  <rect x="1362" y="182" width="194" height="44" rx="16" fill="#0F766E"/>
-  <rect x="1362" y="208" width="194" height="18" fill="#0F766E"/>
-  <text x="1459" y="209" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">PC PWR_SW</text>
-  <circle cx="1362" cy="248" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
-  <text x="1376" y="252" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0F172A">Pin 1 (COM)</text>
-  <circle cx="1362" cy="318" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
-  <text x="1376" y="322" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0F172A">Pin 2 (NO)</text>
-  <rect x="1374" y="344" width="170" height="40" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
-  <text x="1459" y="361" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="800" fill="#B91C1C">DRY CONTACT ONLY</text>
-  <text x="1459" y="375" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.2" font-weight="600" fill="#7F1D1D">Parallel w/ case button</text>
+  <rect x="1412" y="156" width="194" height="42" rx="16" fill="#0F766E"/>
+  <rect x="1412" y="180" width="194" height="18" fill="#0F766E"/>
+  <text x="1509" y="182" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.2" font-weight="700" fill="#FFFFFF">PC PWR_SW</text>
+  <circle cx="1412" cy="218" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1426" y="222" font-family="ui-monospace, monospace" font-size="11.6" font-weight="700" fill="#0F172A">Pin 1 (COM)</text>
+  <circle cx="1412" cy="286" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1426" y="290" font-family="ui-monospace, monospace" font-size="11.6" font-weight="700" fill="#0F172A">Pin 2 (NO)</text>
+  <rect x="1424" y="306" width="170" height="36" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text x="1509" y="321" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.2" font-weight="800" fill="#B91C1C">DRY CONTACT ONLY</text>
+  <text x="1509" y="334" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#7F1D1D">Parallel w/ case power btn</text>
 
-  <!-- ======================== RIGHT 2: OPTIONAL RESET SWITCH (D5 <-> G) ======================== -->
-  <rect x="1080" y="446" width="476" height="50" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="5 4"/>
-  <circle cx="1080" cy="471" r="5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="1318" y="467" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.2" font-weight="800" fill="#5B21B6">Optional Hotspot Reset Switch: D5 (GPIO14, R-Pin 8) ↔ G (GND)</text>
-  <text x="1318" y="484" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.9" font-weight="600" fill="#6D28D9">2s: AP ON (10m)  •  5s: Reset AP Creds  •  10s: Full Reset  (FLASH / D3 also works)</text>
-
-  <!-- ======================== RIGHT 3: RESTART RELAY (D6) -> RESET_SW ======================== -->
+  <!-- ======================== RIGHT 2: RELAY 2 (RESTART / D6) + PC RESET_SW ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="1080" y="512" width="476" height="100" rx="14" fill="#FFFBEB" stroke="#D97706" stroke-width="2"/>
+    <rect x="1130" y="394" width="216" height="196" rx="16" fill="url(#relayAmberGrad)" stroke="#92400E" stroke-width="2"/>
   </g>
-  <rect x="1080" y="512" width="476" height="32" rx="14" fill="#B45309"/>
-  <rect x="1080" y="528" width="476" height="16" fill="#B45309"/>
-  <circle cx="1080" cy="562" r="5.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.5"/>
-  <text x="1318" y="533" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.8" font-weight="800" fill="#FFFFFF">Ch 2 • Restart Relay — D6 (GPIO12, R-Pin 9) → IN2 (Same Active-LOW)</text>
-  <text x="1318" y="562" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.2" font-weight="700" fill="#92400E">Shared 5V VCC (VU) &amp; GND (G)  •  Dry Contact COM / NO → Motherboard RESET_SW</text>
-  <text x="1318" y="581" text-anchor="middle" font-family="Inter, sans-serif" font-size="10.4" font-weight="600" fill="#78350F">500 / 600 / 700 ms pulse  •  Shares mutex &amp; 2s cooldown with Power Relay (D2)</text>
-  <text x="1318" y="599" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.8" font-weight="700" fill="#B91C1C">DRY CONTACT ONLY — NO AC POWER • Leave NC disconnected</text>
+  <text x="1238" y="420" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.2" font-weight="800" fill="#FFFFFF">Relay 2 • PC Restart</text>
+  <rect x="1194" y="436" width="92" height="114" rx="8" fill="url(#relayAmberCube)" stroke="#FEF3C7" stroke-width="1.5"/>
+  <text x="1240" y="482" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.8" font-weight="700" fill="#FFFFFF">Active-LOW</text>
+  <text x="1240" y="499" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.6" font-weight="700" fill="#FEF3C7">3V VCC</text>
+  <text x="1240" y="518" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#FFFBEB">500–700 ms</text>
+  <text x="1240" y="532" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#FFFBEB">Shared Mutex</text>
+
+  <circle cx="1132" cy="446" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="450" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">VCC</text>
+  <circle cx="1132" cy="496" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="500" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">GND</text>
+  <circle cx="1132" cy="548" r="5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1143" y="552" font-family="ui-monospace, monospace" font-size="10.8" font-weight="700" fill="#FFFFFF">IN2</text>
+
+  <rect x="1298" y="436" width="48" height="130" rx="6" fill="#16A34A" stroke="#14532D" stroke-width="1.5"/>
+  <circle cx="1336" cy="458" r="5.5" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <circle cx="1336" cy="526" r="5.5" fill="#E2E8F0" stroke="#475569" stroke-width="1.4"/>
+  <circle cx="1336" cy="554" r="4.6" fill="#CBD5E1" stroke="#475569" stroke-width="1.2"/>
+  <text x="1327" y="462" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.2" font-weight="800" fill="#FFFFFF">COM</text>
+  <text x="1327" y="530" text-anchor="end" font-family="ui-monospace, monospace" font-size="9.2" font-weight="800" fill="#FFFFFF">NO</text>
+  <text x="1327" y="558" text-anchor="end" font-family="ui-monospace, monospace" font-size="8.6" font-weight="700" fill="#DCFCE7">NC</text>
+  <text x="1238" y="576" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="600" fill="#FEF3C7">NC = Not Connected</text>
+
+  <!-- PC RESET_SW Box -->
+  <g filter="url(#cardShadow)">
+    <rect x="1412" y="394" width="194" height="196" rx="16" fill="#FFFFFF" stroke="#0D9488" stroke-width="2"/>
+  </g>
+  <rect x="1412" y="394" width="194" height="42" rx="16" fill="#0F766E"/>
+  <rect x="1412" y="418" width="194" height="18" fill="#0F766E"/>
+  <text x="1509" y="420" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.2" font-weight="700" fill="#FFFFFF">PC RESET_SW</text>
+  <circle cx="1412" cy="458" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1426" y="462" font-family="ui-monospace, monospace" font-size="11.6" font-weight="700" fill="#0F172A">Pin 1 (COM)</text>
+  <circle cx="1412" cy="526" r="5.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1426" y="530" font-family="ui-monospace, monospace" font-size="11.6" font-weight="700" fill="#0F172A">Pin 2 (NO)</text>
+  <rect x="1424" y="544" width="170" height="36" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text x="1509" y="559" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.2" font-weight="800" fill="#B91C1C">DRY CONTACT ONLY</text>
+  <text x="1509" y="572" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.0" font-weight="600" fill="#7F1D1D">Parallel w/ case reset btn</text>
+
+  <!-- ======================== RIGHT 3: OPTIONAL RESET SWITCH (D5 <-> G) ======================== -->
+  <rect x="1130" y="610" width="476" height="48" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <circle cx="1130" cy="634" r="5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="1368" y="630" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.0" font-weight="800" fill="#5B21B6">Optional Hotspot Reset Switch: D5 (GPIO14, R-Pin 8) ↔ G (GND)</text>
+  <text x="1368" y="647" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.8" font-weight="600" fill="#6D28D9">2s: AP ON (10m)  •  5s: Reset AP Creds  •  10s: Full Reset  (FLASH / D3 also works)</text>
 
   <!-- ======================== RIGHT 4: PC817 OPTOCOUPLER -> D7 UPS INPUT ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="1080" y="630" width="476" height="284" rx="16" fill="#F0F9FF" stroke="#0284C7" stroke-width="2.2"/>
+    <rect x="1130" y="684" width="476" height="284" rx="16" fill="#F0F9FF" stroke="#0284C7" stroke-width="2.2"/>
   </g>
-  <rect x="1080" y="630" width="476" height="36" rx="16" fill="#0369A1"/>
-  <rect x="1080" y="648" width="476" height="18" fill="#0369A1"/>
-  <text x="1318" y="654" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.8" font-weight="800" fill="#FFFFFF">UPS Input — PC817 Optocoupler → D7 (GPIO13, R-Pin 10)</text>
+  <rect x="1130" y="684" width="476" height="36" rx="16" fill="#0369A1"/>
+  <rect x="1130" y="702" width="476" height="18" fill="#0369A1"/>
+  <text x="1368" y="708" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.8" font-weight="800" fill="#FFFFFF">UPS Input — PC817 Optocoupler → D7 (GPIO13, R-Pin 10)</text>
 
   <!-- Subtitle inside card -->
-  <text x="1172" y="685" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="800" fill="#0369A1">NODEMCU SIDE (3.3V SAFE)</text>
-  <text x="1434" y="685" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="800" fill="#B45309">UPS SIDE (ISOLATED)</text>
+  <text x="1222" y="741" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="800" fill="#0369A1">NODEMCU SIDE (3.3V SAFE)</text>
+  <text x="1484" y="741" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="800" fill="#B45309">UPS SIDE (ISOLATED)</text>
 
   <!-- Galvanic Isolation Barrier -->
-  <line x1="1282" y1="692" x2="1282" y2="796" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="4 3"/>
-  <text x="1282" y="809" text-anchor="middle" font-family="ui-monospace, monospace" font-size="8.2" font-weight="800" fill="#B91C1C">ISOLATION</text>
+  <line x1="1332" y1="748" x2="1332" y2="852" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <text x="1332" y="865" text-anchor="middle" font-family="ui-monospace, monospace" font-size="8.2" font-weight="800" fill="#B91C1C">ISOLATION</text>
 
-  <!-- PC817 4-Pin DIP Body (Left = Transistor Pins 4/3, Right = LED Pins 1/2) -->
-  <rect x="1208" y="698" width="148" height="92" rx="10" fill="#1E293B" stroke="#0F172A" stroke-width="2"/>
-  <text x="1282" y="715" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="800" fill="#F8FAFC">PC817</text>
-  <circle cx="1344" cy="708" r="3.2" fill="#94A3B8"/>
+  <!-- PC817 4-Pin DIP Body -->
+  <rect x="1258" y="754" width="148" height="92" rx="10" fill="#1E293B" stroke="#0F172A" stroke-width="2"/>
+  <text x="1332" y="771" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="800" fill="#F8FAFC">PC817</text>
+  <circle cx="1394" cy="764" r="3.2" fill="#94A3B8"/>
 
-  <!-- Internal NPN Phototransistor (left side inside IC) -->
+  <!-- Internal NPN Phototransistor -->
   <g stroke="#38BDF8" stroke-width="2" fill="none" stroke-linecap="round">
-    <line x1="1208" y1="720" x2="1236" y2="720"/>
-    <line x1="1236" y1="720" x2="1250" y2="736"/>
-    <line x1="1250" y1="730" x2="1250" y2="756"/>
-    <line x1="1250" y1="750" x2="1236" y2="766"/>
-    <line x1="1236" y1="766" x2="1208" y2="766"/>
-    <!-- Emitter arrow -->
-    <polygon points="1239,762 1246,758 1243,766" fill="#38BDF8" stroke="none"/>
+    <line x1="1258" y1="776" x2="1286" y2="776"/>
+    <line x1="1286" y1="776" x2="1300" y2="792"/>
+    <line x1="1300" y1="786" x2="1300" y2="812"/>
+    <line x1="1300" y1="806" x2="1286" y2="822"/>
+    <line x1="1286" y1="822" x2="1258" y2="822"/>
+    <polygon points="1289,818 1296,814 1293,822" fill="#38BDF8" stroke="none"/>
   </g>
-  <!-- Internal Optical Arrows (right LED -> left transistor) -->
-  <line x1="1296" y1="736" x2="1264" y2="736" stroke="#38BDF8" stroke-width="1.5" marker-end="url(#arrowSky)"/>
-  <line x1="1296" y1="750" x2="1264" y2="750" stroke="#38BDF8" stroke-width="1.5" marker-end="url(#arrowSky)"/>
-  <!-- Internal IR LED (right side inside IC) -->
+  <!-- Optical Arrows -->
+  <line x1="1346" y1="792" x2="1314" y2="792" stroke="#38BDF8" stroke-width="1.5" marker-end="url(#arrowSky)"/>
+  <line x1="1346" y1="806" x2="1314" y2="806" stroke="#38BDF8" stroke-width="1.5" marker-end="url(#arrowSky)"/>
+  <!-- Internal IR LED -->
   <g stroke="#FBBF24" stroke-width="2" fill="none" stroke-linecap="round">
-    <line x1="1356" y1="720" x2="1320" y2="720"/>
-    <line x1="1320" y1="720" x2="1320" y2="734"/>
-    <polygon points="1310,734 1330,734 1320,750" fill="#FBBF24" stroke="#F59E0B" stroke-width="1.2"/>
-    <line x1="1310" y1="750" x2="1330" y2="750"/>
-    <line x1="1320" y1="750" x2="1320" y2="766"/>
-    <line x1="1320" y1="766" x2="1356" y2="766"/>
+    <line x1="1406" y1="776" x2="1370" y2="776"/>
+    <line x1="1370" y1="776" x2="1370" y2="790"/>
+    <polygon points="1360,790 1380,790 1370,806" fill="#FBBF24" stroke="#F59E0B" stroke-width="1.2"/>
+    <line x1="1360" y1="806" x2="1380" y2="806"/>
+    <line x1="1370" y1="806" x2="1370" y2="822"/>
+    <line x1="1370" y1="822" x2="1406" y2="822"/>
   </g>
 
   <!-- IC Pin Labels -->
   <g font-family="ui-monospace, monospace" font-size="9" font-weight="800">
-    <text x="1214" y="732" fill="#BAE6FD">4 C</text>
-    <text x="1214" y="778" fill="#CBD5E1">3 E</text>
-    <text x="1350" y="732" text-anchor="end" fill="#FDE68A">A 1</text>
-    <text x="1350" y="778" text-anchor="end" fill="#CBD5E1">K 2</text>
+    <text x="1264" y="788" fill="#BAE6FD">4 C</text>
+    <text x="1264" y="834" fill="#CBD5E1">3 E</text>
+    <text x="1400" y="788" text-anchor="end" fill="#FDE68A">A 1</text>
+    <text x="1400" y="834" text-anchor="end" fill="#CBD5E1">K 2</text>
   </g>
 
   <!-- Left External Connections (NodeMCU Side) -->
-  <line x1="1080" y1="720" x2="1208" y2="720" stroke="#0284C7" stroke-width="3.6"/>
-  <circle cx="1080" cy="720" r="5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.4"/>
-  <text x="1144" y="736" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.0" font-weight="700" fill="#0369A1">D7 (INPUT_PULLUP)</text>
+  <line x1="1130" y1="776" x2="1258" y2="776" stroke="#0284C7" stroke-width="3.6"/>
+  <circle cx="1130" cy="776" r="5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1194" y="792" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.0" font-weight="700" fill="#0369A1">D7 (INPUT_PULLUP)</text>
 
   <!-- Optional external pull-up hint -->
-  <line x1="1182" y1="720" x2="1182" y2="699" stroke="#64748B" stroke-width="1.4" stroke-dasharray="3 2"/>
-  <text x="1176" y="703" text-anchor="end" font-family="ui-monospace, monospace" font-size="7.9" font-weight="700" fill="#475569">opt. 4.7–10kΩ→3V</text>
+  <line x1="1232" y1="776" x2="1232" y2="755" stroke="#64748B" stroke-width="1.4" stroke-dasharray="3 2"/>
+  <text x="1226" y="759" text-anchor="end" font-family="ui-monospace, monospace" font-size="7.9" font-weight="700" fill="#475569">opt. 4.7–10kΩ→3V</text>
 
-  <line x1="1080" y1="766" x2="1208" y2="766" stroke="#1E293B" stroke-width="3.6"/>
-  <circle cx="1080" cy="766" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
-  <text x="1144" y="781" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.0" font-weight="700" fill="#0F172A">G (NodeMCU GND)</text>
+  <line x1="1130" y1="822" x2="1258" y2="822" stroke="#1E293B" stroke-width="3.6"/>
+  <circle cx="1130" cy="822" r="5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
+  <text x="1194" y="837" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.0" font-weight="700" fill="#0F172A">G (NodeMCU GND)</text>
 
   <!-- Right External Connections (UPS Side) + Series Resistor R -->
-  <line x1="1356" y1="720" x2="1386" y2="720" stroke="#D97706" stroke-width="3.2"/>
-  <rect x="1386" y="710" width="46" height="20" rx="6" fill="#FDE68A" stroke="#B45309" stroke-width="1.8"/>
-  <text x="1409" y="723.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="800" fill="#78350F">R</text>
-  <line x1="1432" y1="720" x2="1464" y2="720" stroke="#D97706" stroke-width="3.2"/>
-  <circle cx="1464" cy="720" r="4.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.3"/>
-  <text x="1473" y="717" font-family="Inter, sans-serif" font-size="9.8" font-weight="800" fill="#92400E">UPS</text>
-  <text x="1473" y="728" font-family="Inter, sans-serif" font-size="9.2" font-weight="700" fill="#92400E">Signal +</text>
+  <line x1="1406" y1="776" x2="1436" y2="776" stroke="#D97706" stroke-width="3.2"/>
+  <rect x="1436" y="766" width="46" height="20" rx="6" fill="#FDE68A" stroke="#B45309" stroke-width="1.8"/>
+  <text x="1459" y="779.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="800" fill="#78350F">R</text>
+  <line x1="1482" y1="776" x2="1514" y2="776" stroke="#D97706" stroke-width="3.2"/>
+  <circle cx="1514" cy="776" r="4.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.3"/>
+  <text x="1523" y="773" font-family="Inter, sans-serif" font-size="9.8" font-weight="800" fill="#92400E">UPS</text>
+  <text x="1523" y="784" font-family="Inter, sans-serif" font-size="9.2" font-weight="700" fill="#92400E">Signal +</text>
 
-  <line x1="1356" y1="766" x2="1464" y2="766" stroke="#475569" stroke-width="3.2"/>
-  <circle cx="1464" cy="766" r="4.5" fill="#475569" stroke="#FFFFFF" stroke-width="1.3"/>
-  <text x="1473" y="763" font-family="Inter, sans-serif" font-size="9.8" font-weight="800" fill="#334155">UPS</text>
-  <text x="1473" y="774" font-family="Inter, sans-serif" font-size="9.2" font-weight="700" fill="#334155">GND (-)</text>
-  <text x="1450" y="794" text-anchor="middle" font-family="Inter, sans-serif" font-size="8.0" font-weight="700" fill="#B91C1C">Separate from NodeMCU G!</text>
+  <line x1="1406" y1="822" x2="1514" y2="822" stroke="#475569" stroke-width="3.2"/>
+  <circle cx="1514" cy="822" r="4.5" fill="#475569" stroke="#FFFFFF" stroke-width="1.3"/>
+  <text x="1523" y="819" font-family="Inter, sans-serif" font-size="9.8" font-weight="800" fill="#334155">UPS</text>
+  <text x="1523" y="830" font-family="Inter, sans-serif" font-size="9.2" font-weight="700" fill="#334155">GND (-)</text>
+  <text x="1500" y="850" text-anchor="middle" font-family="Inter, sans-serif" font-size="8.0" font-weight="700" fill="#B91C1C">Separate from NodeMCU G!</text>
 
   <!-- Series Resistor Table Pill -->
-  <rect x="1096" y="818" width="444" height="24" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
-  <text x="1318" y="833.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.4" font-weight="700" fill="#92400E">R (~4–6mA): 3.3V→330–470Ω  •  5V→680Ω–1kΩ  •  12V→1.8–2.2kΩ  •  24V→4.7kΩ</text>
+  <rect x="1146" y="874" width="444" height="24" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+  <text x="1368" y="889.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.4" font-weight="700" fill="#92400E">R (~4–6mA): 3.3V→330–470Ω  •  5V→680Ω–1kΩ  •  12V→1.8–2.2kΩ  •  24V→4.7kΩ</text>
 
   <!-- Pulse Contract Pill -->
-  <rect x="1096" y="848" width="444" height="24" rx="7" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2"/>
-  <text x="1318" y="863.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.4" font-weight="700" fill="#0369A1">Active-LOW:  10s±500ms = POWER_OUTAGE  •  2s±500ms = BATTERY_LOW</text>
+  <rect x="1146" y="904" width="444" height="24" rx="7" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.2"/>
+  <text x="1368" y="919.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.4" font-weight="700" fill="#0369A1">Active-LOW:  10s±500ms = POWER_OUTAGE  •  2s±500ms = BATTERY_LOW</text>
 
   <!-- Safety Warning Pill -->
-  <rect x="1096" y="878" width="444" height="24" rx="7" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
-  <text x="1318" y="893.5" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="800" fill="#B91C1C">⚠ NO COMMON GND  •  MAX 3.3V ON D7  •  AC NEEDS 1N4148 OR PC814</text>
+  <rect x="1146" y="934" width="444" height="24" rx="7" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text x="1368" y="949.5" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.6" font-weight="800" fill="#B91C1C">⚠ NO COMMON GND  •  MAX 3.3V ON D7  •  AC NEEDS 1N4148 OR PC814</text>
 
   <!-- ======================== LEGEND BAR ======================== -->
   <g filter="url(#cardShadow)">
-    <rect x="52" y="960" width="1496" height="58" rx="29" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
+    <rect x="52" y="1012" width="1556" height="58" rx="29" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
   </g>
   <g font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#1E293B">
-    <rect x="84" y="981" width="20" height="15" rx="4" fill="#DC2626"/>
-    <text x="112" y="993">Power (VU 5V / 3V)</text>
+    <rect x="84" y="1033" width="20" height="15" rx="4" fill="#DC2626"/>
+    <text x="112" y="1045">3V Power (LDR + Relays)</text>
 
-    <rect x="250" y="981" width="20" height="15" rx="4" fill="#1E293B"/>
-    <text x="278" y="993">GND</text>
+    <rect x="278" y="1033" width="20" height="15" rx="4" fill="#1E293B"/>
+    <text x="306" y="1045">GND</text>
 
-    <rect x="330" y="981" width="20" height="15" rx="4" fill="#EA580C"/>
-    <text x="358" y="993">Power Relay (D2)</text>
+    <rect x="360" y="1033" width="20" height="15" rx="4" fill="#EA580C"/>
+    <text x="388" y="1045">Power Relay (D2)</text>
 
-    <rect x="486" y="981" width="20" height="15" rx="4" fill="#D97706"/>
-    <text x="514" y="993">Restart Relay (D6)</text>
+    <rect x="518" y="1033" width="20" height="15" rx="4" fill="#D97706"/>
+    <text x="546" y="1045">Restart Relay (D6)</text>
 
-    <rect x="646" y="981" width="20" height="15" rx="4" fill="#0284C7"/>
-    <text x="674" y="993">PC817 → D7 (UPS)</text>
+    <rect x="684" y="1033" width="20" height="15" rx="4" fill="#0284C7"/>
+    <text x="712" y="1045">PC817 → D7 (UPS)</text>
 
-    <rect x="808" y="981" width="20" height="15" rx="4" fill="#2563EB"/>
-    <text x="836" y="993">LDR (A0)</text>
+    <rect x="848" y="1033" width="20" height="15" rx="4" fill="#2563EB"/>
+    <text x="876" y="1045">LDR (A0)</text>
 
-    <rect x="916" y="981" width="20" height="15" rx="4" fill="#0D9488"/>
-    <text x="944" y="993">Dry Contact (COM/NO)</text>
+    <rect x="958" y="1033" width="20" height="15" rx="4" fill="#0D9488"/>
+    <text x="986" y="1045">Dry Contact (COM/NO)</text>
 
-    <rect x="1108" y="981" width="20" height="15" rx="4" fill="#7C3AED"/>
-    <text x="1136" y="993">Reset Switch (D5 ↔ G)</text>
+    <rect x="1152" y="1033" width="20" height="15" rx="4" fill="#7C3AED"/>
+    <text x="1180" y="1045">Reset Switch (D5 ↔ G)</text>
 
-    <text x="1426" y="993" text-anchor="middle" font-size="11.4" fill="#64748B">Exact HW-625 • PC817</text>
+    <text x="1484" y="1045" text-anchor="middle" font-size="11.2" fill="#64748B">VU Unused • Dual 3V Relays</text>
   </g>
 </svg>
