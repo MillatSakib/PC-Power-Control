@@ -28,6 +28,7 @@ constexpr uint32_t UPS_PULSE_TOLERANCE_MS = 500UL;
 constexpr uint32_t UPS_EVENT_COOLDOWN_MS = 60000UL;
 constexpr bool USE_UPS_AUTO_SHUTDOWN = true;
 constexpr uint32_t UPS_LOW_BATT_AUTO_SHUTDOWN_MS = 120000UL;  // 2 min grace before graceful Power Pulse
+constexpr const char* UPS_CONFIG_PATH = "/ups_config.json";
 
 // ESP8266 has a single 10-bit ADC pin: A0 (0..1023).
 constexpr uint8_t LDR_PIN = A0;

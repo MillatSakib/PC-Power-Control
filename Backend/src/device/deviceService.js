@@ -42,6 +42,7 @@ export class DeviceService extends EventEmitter {
       ntpSynced: false,
       apActive: false,
       apSec: 0,
+      autoShutdownEnabled: true,
       autoShutdownSec: 0,
       rssi: null,
       uptimeSec: null,
@@ -258,6 +259,9 @@ export class DeviceService extends EventEmitter {
     }
     if (Number.isFinite(payload?.apSec)) {
       this.state.apSec = Math.max(0, Math.floor(payload.apSec));
+    }
+    if (typeof payload?.autoShutdownEnabled === 'boolean') {
+      this.state.autoShutdownEnabled = payload.autoShutdownEnabled;
     }
     if (Number.isFinite(payload?.autoShutdownSec)) {
       this.state.autoShutdownSec = Math.max(0, Math.floor(payload.autoShutdownSec));
@@ -572,6 +576,63 @@ export class DeviceService extends EventEmitter {
         code: 'MQTT_PUBLISH_FAILED',
         message: 'Failed to deliver command to MQTT broker.',
       };
+    }
+  }
+
+  /**
+   * Sends a remote auto-shutdown preference update (SET_AUTO_SHUTDOWN)
+   * without touching the relay mutex or cooldown timer.
+   */
+  async triggerSetAutoShutdown({ username, idempotencyKey, enabled, publishCommand }) {
+    const now = Date.now();
+    if (!this.state.online || !this.state.bootId) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'DEVICE_OFFLINE',
+        message: 'Controller is currently offline.',
+      };
+    }
+
+    const desired = Boolean(enabled);
+    const cmdId = `c_${crypto.randomBytes(12).toString('hex')}`;
+    this.commandSeq += 1;
+
+    const record = {
+      cmdId,
+      idempotencyKey: idempotencyKey || `srv_asd_${crypto.randomBytes(8).toString('hex')}`,
+      action: 'SET_AUTO_SHUTDOWN',
+      durationMs: desired ? 1 : 0,
+      triggeredBy: username || 'system',
+      status: 'publishing',
+      createdAt: now,
+      startedAt: null,
+      ackAt: null,
+      error: null,
+    };
+
+    const mqttCommand = {
+      cmdId,
+      action: 'SET_AUTO_SHUTDOWN',
+      enabled: desired,
+      ts: Math.floor(now / 1000),
+      ttlSec: this.config.relay.commandTtlSec,
+      bootId: this.state.bootId,
+      sessionId: this.backendSessionId,
+      seq: this.commandSeq,
+    };
+
+    this.commandsById.set(cmdId, record);
+    this.state.autoShutdownEnabled = desired;
+
+    try {
+      await publishCommand(mqttCommand);
+      record.status = 'awaiting_device';
+      this._emitState();
+      return { ok: true, command: { ...record } };
+    } catch (err) {
+      this._finalizeCommand(cmdId, 'failed', err?.message || 'MQTT publish failed.');
+      return { ok: false, status: 502, code: 'MQTT_PUBLISH_FAILED', message: 'Failed to sync auto-shutdown to Controller.' };
     }
   }
 

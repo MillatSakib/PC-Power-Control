@@ -17,7 +17,7 @@ Encrypted Node.js Express 5 + `ws` + `mqtt` backend bridging the **Android app**
 - **Auth & Persistent JSON State**:
   - `scrypt` + random salt password verification with `crypto.timingSafeEqual` and brute-force lockout (`5 attempts / 60s -> 5 min lockout`).
   - **HS256 Access JWT (1h)** + **30-day rolling Refresh JWT** persisted in `data/sessions.json`.
-  - User preferences (`pulseDurationMs`, `restartDurationMs`, `forceShutdownDurationMs`, `safetyConfirmEnabled`, `upsAlertsEnabled`) persisted in `data/preferences.json`.
+  - User preferences (`pulseDurationMs`, `restartDurationMs`, `forceShutdownDurationMs`, `safetyConfirmEnabled`, `upsAlertsEnabled`, `alertPowerOutageEnabled`, `alertBatteryLowEnabled`, `alertPcOffEnabled`, `autoShutdownOnLowBattery`) persisted in `data/preferences.json`. Auto-syncs `SET_AUTO_SHUTDOWN` to the Controller when online.
 - **Health Endpoint**: `GET /api/health` (not `/health`).
 
 ## Local Setup & Tests

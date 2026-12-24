@@ -5,19 +5,19 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    width: 1600px;
-    height: 880px;
+    width: 1800px;
+    height: 830px;
     background: radial-gradient(circle at 18% 12%, #1E293B 0%, #0B1120 55%, #060913 100%);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: #F8FAFC;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 36px 46px 26px;
+    padding: 34px 42px 24px;
     overflow: hidden;
   }
   .title {
-    font-size: 32px;
+    font-size: 33px;
     font-weight: 800;
     letter-spacing: -0.6px;
     margin-bottom: 8px;
@@ -26,11 +26,11 @@
     font-size: 15.5px;
     color: #94A3B8;
     font-weight: 500;
-    margin-bottom: 30px;
+    margin-bottom: 28px;
   }
   .grid {
     display: flex;
-    gap: 24px;
+    gap: 22px;
     align-items: flex-start;
     justify-content: center;
     width: 100%;
@@ -39,14 +39,14 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    width: 278px;
+    width: 264px;
   }
   .phone {
-    width: 268px;
-    height: 578px;
+    width: 256px;
+    height: 552px;
     background: #0F172A;
-    border-radius: 30px;
-    padding: 9px;
+    border-radius: 28px;
+    padding: 8px;
     border: 2px solid #334155;
     box-shadow: 0 24px 52px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.14);
     overflow: hidden;
@@ -56,7 +56,7 @@
   .screen {
     width: 100%;
     height: 100%;
-    border-radius: 22px;
+    border-radius: 21px;
     overflow: hidden;
     background: #0A0D12;
   }
@@ -68,31 +68,32 @@
     display: block;
   }
   .badge {
-    margin-top: 18px;
+    margin-top: 16px;
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 14px;
+    padding: 6px 13px;
     border-radius: 999px;
-    font-size: 12.2px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.2px;
   }
   .b-blue { background: rgba(37, 99, 235, 0.18); color: #93C5FD; border: 1px solid rgba(59, 130, 246, 0.45); }
-  .b-red { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.45); }
   .b-amber { background: rgba(245, 158, 11, 0.16); color: #FCD34D; border: 1px solid rgba(245, 158, 11, 0.45); }
+  .b-red { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.45); }
+  .b-sky { background: rgba(14, 165, 233, 0.16); color: #7DD3FC; border: 1px solid rgba(14, 165, 233, 0.45); }
   .b-green { background: rgba(16, 185, 129, 0.16); color: #6EE7B7; border: 1px solid rgba(16, 185, 129, 0.45); }
   .b-purple { background: rgba(139, 92, 246, 0.18); color: #C4B5FD; border: 1px solid rgba(139, 92, 246, 0.45); }
   .desc {
-    margin-top: 8px;
-    font-size: 11.8px;
+    margin-top: 7px;
+    font-size: 11.4px;
     color: #94A3B8;
     text-align: center;
     line-height: 1.42;
   }
   .footer {
-    margin-top: 28px;
-    font-size: 12px;
+    margin-top: 24px;
+    font-size: 11.8px;
     color: #64748B;
     font-weight: 600;
     letter-spacing: 0.2px;
@@ -101,7 +102,7 @@
 </head>
 <body>
   <div class="title">PC Power Control — Android App UI</div>
-  <div class="subtitle">com.kovence.powercontrol  •  Live Production Captures  •  Kotlin + Jetpack Compose  •  Zero-Jank UI</div>
+  <div class="subtitle">com.kovence.powercontrol  •  Live Production Captures  •  Kotlin + Jetpack Compose  •  PC817 UPS &amp; Call Alerts</div>
 
   <div class="grid">
     <div class="col">
@@ -110,28 +111,48 @@
           <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-online.png" alt="Online Control Dashboard" />
         </div>
       </div>
-      <div class="badge b-blue">1. Online Control</div>
-      <div class="desc">No hero dots • Tune header icon<br/>AM/PM clock • Power Pulse (500–700 ms)</div>
+      <div class="badge b-blue">1. Power Control</div>
+      <div class="desc">3 Tabs: Power | Restart | Force SD<br/>AM/PM clock • 500–700 ms pulse</div>
     </div>
 
     <div class="col">
       <div class="phone">
         <div class="screen">
-          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-force-shutdown.png" alt="Force Shutdown Hold Mode" />
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-restart.png" alt="Restart Mode" />
         </div>
       </div>
-      <div class="badge b-red">2. Force Shutdown</div>
-      <div class="desc">4s / 6s (default) / 8s hold mode<br/>Circular ring + Toast on completion</div>
+      <div class="badge b-amber">2. Restart (D6)</div>
+      <div class="desc">500–700 ms • 5s hold + confirm<br/>Mixed ON/OFF safety guard</div>
     </div>
 
     <div class="col">
       <div class="phone">
         <div class="screen">
-          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/confirm-dialog-pc-on.png" alt="PC ON Safety Dialog" />
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-force-shutdown.png" alt="Force Shutdown Mode" />
         </div>
       </div>
-      <div class="badge b-amber">3. PC-ON Guard</div>
-      <div class="desc">Always confirms when PC is ON<br/>Amber Pulse Anyway • quiet Cancel</div>
+      <div class="badge b-red">3. Force Shutdown</div>
+      <div class="desc">4s / 6s (default) / 8s hold ring<br/>Toast feedback on completion</div>
+    </div>
+
+    <div class="col">
+      <div class="phone">
+        <div class="screen">
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-ups-alerts.png" alt="UPS and Power Call Alerts" />
+        </div>
+      </div>
+      <div class="badge b-sky">4. UPS Call Alerts</div>
+      <div class="desc">Master + 4 per-event toggles<br/>Low-batt auto-shutdown switch</div>
+    </div>
+
+    <div class="col">
+      <div class="phone">
+        <div class="screen">
+          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/incoming-call-alert.png" alt="Incoming Call Alert Screen" />
+        </div>
+      </div>
+      <div class="badge b-purple">5. Call Alert Screen</div>
+      <div class="desc">Default ringtone + MP3 voice<br/>Answer / Decline • 60s missed</div>
     </div>
 
     <div class="col">
@@ -140,21 +161,11 @@
           <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/dashboard-telemetry.png" alt="Live Telemetry and History" />
         </div>
       </div>
-      <div class="badge b-green">4. Telemetry &amp; Logs</div>
-      <div class="desc">LDR bar • 5-bar Wi-Fi • Free Heap<br/>AM/PM Power, Force SD &amp; AP logs</div>
-    </div>
-
-    <div class="col">
-      <div class="phone">
-        <div class="screen">
-          <img src="file:///home/sakib/VaultDrive/PC-Power-Control/docs/screenshots/config-nodemcu-remote.png" alt="Config NodeMCU Screen" />
-        </div>
-      </div>
-      <div class="badge b-purple">5. Config Controller</div>
-      <div class="desc">Remote Enable/Reset Hotspot<br/>Local 192.168.4.1 Wi-Fi &amp; AP setup</div>
+      <div class="badge b-green">6. Telemetry &amp; Logs</div>
+      <div class="desc">Red/Green Free Heap • 1mo 8d<br/>5-bar Wi-Fi • AM/PM audit log</div>
     </div>
   </div>
 
-  <div class="footer">Source captures in docs/screenshots/ (plus login-clean.png, config-nodemcu.png &amp; dashboard-offline.png)</div>
+  <div class="footer">More captures in docs/screenshots/: login-clean, config-nodemcu, config-nodemcu-remote, confirm-dialog-pc-on, dashboard-auto-shutdown &amp; dashboard-offline</div>
 </body>
 </html>

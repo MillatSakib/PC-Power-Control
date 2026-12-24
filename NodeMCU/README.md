@@ -48,11 +48,15 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 | `G` (`GND`) | **Right Pin 7** | Relay `GND` (shared) | Black | Shared ground |
 | `D5` (`GPIO14`) | **Right Pin 8** | Optional Reset Push Switch / Jumper (to `G` / Right Pin 7) | Purple | Hold `2s` AP ON, `5s` Hotspot reset, `10s` full Wi-Fi reset (built-in `FLASH`/`D3` works too!) |
 | `D6` (`GPIO12`) | **Right Pin 9** | Restart Relay `IN2` (`Ch 2`, same Active-LOW type) | Amber | Shares `5V VU`, `GND`, mutex & `2s` cooldown with `D2`; `COM`/`NO` → motherboard `RESET_SW` |
-| `D7` (`GPIO13`) | **Right Pin 10** | UPS Digital Input (`10s` outage / `2s` low-batt, `±500ms`) | Sky Blue | **3.3V-safe only** (optocoupler / voltage divider / dry-contact to `G`). *Never connect 5V/12V directly!* |
+| `D7` (`GPIO13`) | **Right Pin 10** | **PC817 Pin 4 (`C`)** — UPS Digital Input (`10s` outage / `2s` low-batt, `±500ms`) | Sky Blue | Internal `INPUT_PULLUP`, active-LOW (no code change needed). Optional external `4.7–10kΩ` pull-up to `3V` for noisy UPS environments. |
+| `G` (`GND`) | **Right Pin 14** | **PC817 Pin 3 (`E`)** — Optocoupler Emitter | Black | **NodeMCU side only** — keep **separate** from UPS GND for full galvanic isolation! |
+| **PC817 Pins 1 (`A`) & 2 (`K`)** | 4-Pin DIP | UPS Signal `+` via series resistor `R` (`A`) & **UPS GND (`-`)** (`K`) | Amber / Slate | `R` (`~4–6 mA`): `3.3V→330–470Ω`, `5V→680Ω–1kΩ`, `12V→1.8–2.2kΩ`, `24V→4.7kΩ`. AC signals need `1N4148` or `PC814`. |
 | Ch 1 Relay `COM` / `NO` | Screw Terminal | Motherboard `PWR_SW` Pins 1 & 2 | Teal | Parallel with case power button — dry contact only (**NO AC!**) |
 | Ch 2 Relay `COM` / `NO` | Screw Terminal | Motherboard `RESET_SW` Pins 1 & 2 | Teal | Parallel with case reset button — dry contact only (**NO AC!**) |
 | Relay `NC` (both) | Screw Terminal | *Not Connected* | — | Leave empty |
 
+> **PC817 Optocoupler Note:** Standard low-side wiring (**Pin 4 Collector → `D7`**, **Pin 3 Emitter → NodeMCU `G`**) works directly with `UPS_INPUT_ACTIVE_HIGH = false` and `INPUT_PULLUP` — **no firmware change required**. Never tie UPS `GND` to NodeMCU `G`. High-side wiring or inverted UPS signals require changing `UPS_INPUT_ACTIVE_HIGH = true` in [`pc_power_control/config.h`](pc_power_control/config.h).
+>
 > **Exact `HW-625` orientation:** Hold the NodeMCU upright with the **Wi-Fi antenna at the TOP** and the **Micro-USB port at the BOTTOM**, and count pins from top to bottom (1–15 per side). See [`docs/wiring-diagram.svg`](docs/wiring-diagram.svg) for the editable vector source.
 >
 > **LDR Polarity:** With the LDR connected to `3V` (**Left Pin 11**) and the **`10 kΩ`** resistor connected to `G` (**Left Pin 2**), brighter LED light produces a *higher* `A0` reading (`ON >= 650`, `OFF <= 450` demo range). Shield the LDR from room light with black tape or heat-shrink. If you reverse the divider (resistor on `3V`, LDR on `G`), set `LDR_INVERTED = true` in [`pc_power_control/config.h`](pc_power_control/config.h).

@@ -39,6 +39,10 @@ data class UserPreferences(
     val forceShutdownDurationMs: Int = 6000,
     val safetyConfirmEnabled: Boolean = false,
     val upsAlertsEnabled: Boolean = false,
+    val alertPowerOutageEnabled: Boolean = true,
+    val alertBatteryLowEnabled: Boolean = true,
+    val alertPcOffEnabled: Boolean = true,
+    val autoShutdownOnLowBattery: Boolean = true,
     val updatedAt: Long = 0L
 ) {
     companion object {
@@ -48,6 +52,10 @@ data class UserPreferences(
             forceShutdownDurationMs = json.optInt("forceShutdownDurationMs", 6000).coerceIn(4000, 8000),
             safetyConfirmEnabled = json.optBoolean("safetyConfirmEnabled", false),
             upsAlertsEnabled = json.optBoolean("upsAlertsEnabled", false),
+            alertPowerOutageEnabled = json.optBoolean("alertPowerOutageEnabled", true),
+            alertBatteryLowEnabled = json.optBoolean("alertBatteryLowEnabled", true),
+            alertPcOffEnabled = json.optBoolean("alertPcOffEnabled", true),
+            autoShutdownOnLowBattery = json.optBoolean("autoShutdownOnLowBattery", true),
             updatedAt = json.optLong("updatedAt", 0L)
         )
     }
@@ -122,6 +130,7 @@ data class DeviceState(
     val ntpSynced: Boolean = false,
     val apActive: Boolean = false,
     val apSec: Int = 0,
+    val autoShutdownEnabled: Boolean = true,
     val autoShutdownSec: Int = 0,
     val rssi: Int? = null,
     val uptimeSec: Long? = null,
@@ -153,6 +162,7 @@ data class DeviceState(
             ntpSynced = json.optBoolean("ntpSynced", false),
             apActive = json.optBoolean("apActive", false),
             apSec = json.optInt("apSec", 0).coerceAtLeast(0),
+            autoShutdownEnabled = json.optBoolean("autoShutdownEnabled", true),
             autoShutdownSec = json.optInt("autoShutdownSec", 0).coerceAtLeast(0),
             rssi = if (json.isNull("rssi")) null else json.optInt("rssi"),
             uptimeSec = if (json.isNull("uptimeSec")) null else json.optLong("uptimeSec"),

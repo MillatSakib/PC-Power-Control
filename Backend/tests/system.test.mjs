@@ -632,6 +632,30 @@ test('Restart endpoint shares relay mutex, clamps 500-700 ms, and UPS alerts/sim
     });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(alerts.filter((a) => a.event === 'PC_OFF').length, 1);
+
+    // Turning alertPowerOutageEnabled OFF suppresses non-simulated POWER_OUTAGE WS alert
+    // and toggling autoShutdownOnLowBattery emits SET_AUTO_SHUTDOWN to Controller.
+    const filterPref = await apiReq(
+      'PUT',
+      '/api/preferences',
+      { alertPowerOutageEnabled: false, autoShutdownOnLowBattery: false },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(filterPref.status, 200);
+    assert.equal(filterPref.data.preferences.alertPowerOutageEnabled, false);
+    assert.equal(filterPref.data.preferences.autoShutdownOnLowBattery, false);
+    assert.equal(published.some((c) => c.action === 'SET_AUTO_SHUTDOWN' && c.enabled === false), true);
+
+    const beforeOutageCount = alerts.filter((a) => a.event === 'POWER_OUTAGE' && !a.simulated).length;
+    deviceService.emitUpsAlert('POWER_OUTAGE', { pulseMs: 10000 });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(alerts.filter((a) => a.event === 'POWER_OUTAGE' && !a.simulated).length, beforeOutageCount);
+
+    deviceService.emitUpsAlert('BATTERY_LOW', { pulseMs: 2000 });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(alerts.some((a) => a.event === 'BATTERY_LOW' && !a.simulated), true);
   } finally {
     ws?.close();
     deviceService.shutdown();
@@ -785,6 +809,10 @@ test('User preferences persist as JSON across restarts and validate bounds', () 
       forceShutdownDurationMs: 6000,
       safetyConfirmEnabled: false,
       upsAlertsEnabled: false,
+      alertPowerOutageEnabled: true,
+      alertBatteryLowEnabled: true,
+      alertPcOffEnabled: true,
+      autoShutdownOnLowBattery: true,
       updatedAt: 0,
     });
 

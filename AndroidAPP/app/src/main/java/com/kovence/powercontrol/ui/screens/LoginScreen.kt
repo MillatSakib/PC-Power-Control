@@ -92,7 +92,10 @@ fun LoginScreen(
             )
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(
+                horizontal = if (selectedTab == 0) 24.dp else 16.dp,
+                vertical = if (selectedTab == 0) 28.dp else 16.dp
+            ),
         contentAlignment = if (selectedTab == 0) Alignment.Center else Alignment.TopCenter
     ) {
         Column(

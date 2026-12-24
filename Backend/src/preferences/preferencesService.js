@@ -6,7 +6,7 @@ export class PreferencesService extends EventEmitter {
   constructor(config) {
     super();
     this.config = config;
-    /** @type {Map<string, { pulseDurationMs: number, restartDurationMs: number, forceShutdownDurationMs: number, safetyConfirmEnabled: boolean, upsAlertsEnabled: boolean, updatedAt: number }>} */
+    /** @type {Map<string, { pulseDurationMs: number, restartDurationMs: number, forceShutdownDurationMs: number, safetyConfirmEnabled: boolean, upsAlertsEnabled: boolean, alertPowerOutageEnabled: boolean, alertBatteryLowEnabled: boolean, alertPcOffEnabled: boolean, autoShutdownOnLowBattery: boolean, updatedAt: number }>} */
     this.prefsByUser = new Map();
     this._load();
   }
@@ -18,6 +18,10 @@ export class PreferencesService extends EventEmitter {
       forceShutdownDurationMs: this.config.relay.forceShutdownDefaultMs ?? 6000,
       safetyConfirmEnabled: false,
       upsAlertsEnabled: false,
+      alertPowerOutageEnabled: true,
+      alertBatteryLowEnabled: true,
+      alertPcOffEnabled: true,
+      autoShutdownOnLowBattery: true,
       updatedAt: 0,
     };
   }
@@ -66,8 +70,39 @@ export class PreferencesService extends EventEmitter {
       upsAlertsEnabled = raw.upsAlertsEnabled;
     }
 
+    let alertPowerOutageEnabled = base.alertPowerOutageEnabled;
+    if (typeof raw?.alertPowerOutageEnabled === 'boolean') {
+      alertPowerOutageEnabled = raw.alertPowerOutageEnabled;
+    }
+
+    let alertBatteryLowEnabled = base.alertBatteryLowEnabled;
+    if (typeof raw?.alertBatteryLowEnabled === 'boolean') {
+      alertBatteryLowEnabled = raw.alertBatteryLowEnabled;
+    }
+
+    let alertPcOffEnabled = base.alertPcOffEnabled;
+    if (typeof raw?.alertPcOffEnabled === 'boolean') {
+      alertPcOffEnabled = raw.alertPcOffEnabled;
+    }
+
+    let autoShutdownOnLowBattery = base.autoShutdownOnLowBattery;
+    if (typeof raw?.autoShutdownOnLowBattery === 'boolean') {
+      autoShutdownOnLowBattery = raw.autoShutdownOnLowBattery;
+    }
+
     const updatedAt = Number.isFinite(raw?.updatedAt) ? Number(raw.updatedAt) : base.updatedAt;
-    return { pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled, updatedAt };
+    return {
+      pulseDurationMs,
+      restartDurationMs,
+      forceShutdownDurationMs,
+      safetyConfirmEnabled,
+      upsAlertsEnabled,
+      alertPowerOutageEnabled,
+      alertBatteryLowEnabled,
+      alertPcOffEnabled,
+      autoShutdownOnLowBattery,
+      updatedAt,
+    };
   }
 
   _load() {
@@ -116,6 +151,10 @@ export class PreferencesService extends EventEmitter {
         forceShutdownDurationMs: patch.forceShutdownDurationMs,
         safetyConfirmEnabled: patch.safetyConfirmEnabled,
         upsAlertsEnabled: patch.upsAlertsEnabled,
+        alertPowerOutageEnabled: patch.alertPowerOutageEnabled,
+        alertBatteryLowEnabled: patch.alertBatteryLowEnabled,
+        alertPcOffEnabled: patch.alertPcOffEnabled,
+        autoShutdownOnLowBattery: patch.autoShutdownOnLowBattery,
         updatedAt: Date.now(),
       },
       current

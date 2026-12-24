@@ -51,9 +51,22 @@ export class RealtimeWsServer {
           continue;
         }
         const prefs = this.preferencesService ? this.preferencesService.get(ws.username) : null;
+        const eventEnabled = (() => {
+          if (!prefs?.upsAlertsEnabled) return false;
+          switch (alert.event) {
+            case 'POWER_OUTAGE':
+              return prefs.alertPowerOutageEnabled !== false;
+            case 'BATTERY_LOW':
+              return prefs.alertBatteryLowEnabled !== false;
+            case 'PC_OFF':
+              return prefs.alertPcOffEnabled !== false;
+            default:
+              return true;
+          }
+        })();
         const shouldSend = alert.simulated
           ? (!alert.username || ws.username === alert.username)
-          : Boolean(prefs?.upsAlertsEnabled);
+          : eventEnabled;
         if (!shouldSend) continue;
         this._sendEncrypted(
           ws,

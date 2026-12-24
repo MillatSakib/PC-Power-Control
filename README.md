@@ -14,7 +14,9 @@ flowchart LR
     N <-->|"127.0.0.1:3100"| B["Node.js Backend\n(Express 5 + ws)"]
     B <-->|"MQTTS (:8883 internal)\nAES-256-GCM + QoS 2"| M["Eclipse Mosquitto\nBroker"]
     M <-->|"MQTTS (:8883 public)\nTLS 1.2/1.3 + AES-256-GCM"| E["NodeMCU ESP8266\n(160 MHz)"]
-    E -->|"Power Pulse (500–700 ms)\nForce Shutdown (4–8 s)"| R["Relay -> PC PWR_SW"]
+    E -->|"Power Pulse (500–700 ms)\nForce Shutdown (4–8 s)"| R["Ch1 Relay -> PWR_SW"]
+    E -->|"Restart Pulse (500–700 ms)\nD6 (shared mutex)"| RR["Ch2 Relay -> RESET_SW"]
+    U["UPS Signal (10s / 2s)"] -->|"PC817 Optocoupler\n(Isolated GND)"| E
     L["LDR on Power LED\n(A0)"] --> E
 ```
 
@@ -25,14 +27,14 @@ flowchart LR
   - **PC OFF**: Tap → warning dialog → confirm → unlocks `5s` hold-to-fill Restart button.
 - **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force SD`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and shows a completion **Toast**.
 - **UPS & Power Call Alerts (Always-On Self-Hosted Service)**:
-  - Toggle **`UPS & Power Call Alerts`** on the Dashboard (synced in `Backend/data/preferences.json` + local cache for reboot auto-start).
+  - Toggle **`UPS & Power Call Alerts`** on the Dashboard (defaults ON for **`Electricity Outage`**, **`Low UPS Battery`**, **`Unexpected PC OFF`**, and **`Auto-Shutdown on Low Battery`** when switched ON — each individually configurable and synced in `Backend/data/preferences.json` + local cache for reboot auto-start).
   - Persistent `ForegroundService` (`specialUse`) + `BootReceiver` + `AlarmManager` watchdog listens on encrypted WebSocket without Firebase.
   - Rings phone's **default ringtone** (up to `60s`, respects Silent/Vibrate) with full-screen call UI on `POWER_OUTAGE` (`electricity_disconnect.mp3`), `BATTERY_LOW` (`charge_finish_voice.mp3`), or unexpected `PC_OFF` (`pc_off_voice.mp3`, suppressed for `2 min` after manual actions).
   - **Answer** stops ringtone, plays voice once, and auto-closes; **Decline** stops; **60s Missed** posts a persistent missed-alert notification with exact event details & AM/PM timestamp.
   - Includes **`Test Alert Call`** buttons inside **`Config Controller`** (`POST /api/device/ups/simulate`).
 - **Rollover-Safe Uptime**: 64-bit millisecond accumulator on Controller (immune to 49.7-day `millis()` wrap) formatted as `s`, `m`, `h`, `d`, `mo`, and `y` in the Android app.
-- **UPS Digital Input & Offline Safe Auto-Shutdown (`D7` / `GPIO13`)**: 3.3V-safe `INPUT_PULLUP` debounced pulse decoder (`10s ± 500ms` = `POWER_OUTAGE`, `2s ± 500ms` = `BATTERY_LOW`, `60s` cooldown). On `BATTERY_LOW`, if the PC is `ON`, the Controller runs a **local 2-minute countdown** (works even if Wi-Fi/VPS is down!) and triggers a graceful `600 ms` Power Pulse (auto-cancelled if PC turns OFF or any manual command runs).
-- **Clean, Zero-Jank UI**: Minimal login screen (no exposed URL/crypto details), decluttered dashboard (no badge/footer jargon), `Syncing...` initial loading state (no false `NodeMCU Offline` flash), 12-hour **AM/PM** timestamps, and draw-phase `PulsingDot` / `ForceShutdownRing` animations (`0` idle recompositions/sec).
+- **UPS Digital Input via PC817 Optocoupler (`D7` / `GPIO13`)**: 3.3V-safe `INPUT_PULLUP`, active-LOW, `50 ms` debounced pulse decoder (`10s ± 500ms` = `POWER_OUTAGE`, `2s ± 500ms` = `BATTERY_LOW`, `60s` cooldown). Wire **Pin 4 (`C`) → `D7`**, **Pin 3 (`E`) → NodeMCU `G`**, **Pins 1–2 (`A`/`K`)** to UPS signal + series resistor `R` with **separate isolated UPS GND** (no code change required!). On `BATTERY_LOW`, if the PC is `ON` and auto-shutdown is enabled, the Controller runs a **local 2-minute countdown** (works even if Wi-Fi/VPS is down!) and triggers a graceful `600 ms` Power Pulse.
+- **Clean, Zero-Jank UI**: Minimal login screen (no exposed URL/crypto details), `"Controller"` hardware abstraction, **Toast-only** status/error/outdated-server feedback (no sticky banners), **red (used) / green (free) `FREE HEAP` bar**, `Syncing...` initial loading state, 12-hour **AM/PM** timestamps, and draw-phase `PulsingDot` / `ForceShutdownRing` animations (`0` idle recompositions/sec).
 - **Wi-Fi & Hotspot Provisioning (`LittleFS` + SoftAP)**:
   - **Smart Auto-AP + On-Demand Hotspot** (`192.168.4.1`, WPA2-PSK, `max_connection=1`): turns ON automatically if router Wi-Fi drops (`> 15s`), on demand for `10 min` from the Dashboard, or by holding **`FLASH` (`D3`)** / external **`D5–G`** push switch for `2s`.
   - **In-App Configuration (`Config NodeMCU`)**: accessible both from a tab on the **Sign In** screen (logged out) and from the **Dashboard** header (logged in). Scan 2.4 GHz networks, change router Wi-Fi (preserves exact spaces), or update Hotspot SSID & password (`8–63` chars) authenticated via `X-Setup-Key`.
@@ -48,9 +50,13 @@ flowchart LR
 
 ![PC Power Control Real Android App UI Showcase](docs/app-ui-showcase.png)
 
-| Sign In (with Config Tab) | Config NodeMCU (Logged Out) | Offline Fail-Safe (3s Watchdog) |
+| Sign In (with Config Tab) | Config Controller (Logged Out) | Config Controller (Logged In) |
 |---|---|---|
-| <img src="docs/screenshots/login-clean.png" width="210" alt="Sign In Screen with Config NodeMCU Tab" /> | <img src="docs/screenshots/config-nodemcu.png" width="210" alt="Config NodeMCU Provisioning Screen" /> | <img src="docs/screenshots/dashboard-offline.png" width="210" alt="Offline Fail-Safe State" /> |
+| <img src="docs/screenshots/login-clean.png" width="210" alt="Sign In Screen with Config Controller Tab" /> | <img src="docs/screenshots/config-nodemcu.png" width="210" alt="Config Controller Provisioning Screen" /> | <img src="docs/screenshots/config-nodemcu-remote.png" width="210" alt="Logged-in Config Controller Remote Controls and Test Call" /> |
+
+| PC-ON Safety Dialog | Low-Battery Auto-Shutdown | Offline Fail-Safe (3s Watchdog) |
+|---|---|---|
+| <img src="docs/screenshots/confirm-dialog-pc-on.png" width="210" alt="PC ON Safety Confirmation Dialog" /> | <img src="docs/screenshots/dashboard-auto-shutdown.png" width="210" alt="Low UPS Battery Auto-Shutdown Countdown" /> | <img src="docs/screenshots/dashboard-offline.png" width="210" alt="Offline Fail-Safe State" /> |
 
 All individual captures live in [`docs/screenshots/`](docs/screenshots/).
 
@@ -58,7 +64,7 @@ All individual captures live in [`docs/screenshots/`](docs/screenshots/).
 
 ![NodeMCU v3 HW-625 PC Power Control Wiring Diagram](NodeMCU/docs/wiring-diagram.png)
 
-Full `HW-625` pin table, **`10 kΩ`** LDR divider notes, relay polarity (`active-LOW` vs `active-HIGH`), and multimeter checks are in [`NodeMCU/README.md`](NodeMCU/README.md#hardware-wiring).
+Full `HW-625` pin table, **PC817 optocoupler** isolated UPS wiring (`R` series resistor table), **`10 kΩ`** LDR divider notes, relay polarity (`active-LOW` vs `active-HIGH`), and multimeter checks are in [`NodeMCU/README.md`](NodeMCU/README.md#hardware-wiring).
 
 ## Project Layout
 - [`NodeMCU/`](NodeMCU/README.md) — ESP8266 firmware (`160 MHz`, BearSSL MQTTS + AES-256-GCM, `POWER_PULSE` + `FORCE_SHUTDOWN`, `LittleFS` Wi-Fi/Hotspot provisioning + `D3`/`D5` hardware reset, `1 min OFF / 5s ON` LED heartbeat, LDR hysteresis).

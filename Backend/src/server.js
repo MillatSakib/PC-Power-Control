@@ -307,13 +307,44 @@ export function createBackendApp(config, deps = {}) {
   });
 
   app.put('/api/preferences', requireSessionEncrypted, (req, res) => {
-    const updated = preferencesService.update(req.session.username, {
+    const turningMasterOn =
+      req.decryptedBody.upsAlertsEnabled === true &&
+      !preferencesService.get(req.session.username).upsAlertsEnabled;
+    const patch = {
       pulseDurationMs: req.decryptedBody.pulseDurationMs,
       restartDurationMs: req.decryptedBody.restartDurationMs,
       forceShutdownDurationMs: req.decryptedBody.forceShutdownDurationMs,
       safetyConfirmEnabled: req.decryptedBody.safetyConfirmEnabled,
       upsAlertsEnabled: req.decryptedBody.upsAlertsEnabled,
-    });
+      alertPowerOutageEnabled: turningMasterOn && req.decryptedBody.alertPowerOutageEnabled === undefined
+        ? true
+        : req.decryptedBody.alertPowerOutageEnabled,
+      alertBatteryLowEnabled: turningMasterOn && req.decryptedBody.alertBatteryLowEnabled === undefined
+        ? true
+        : req.decryptedBody.alertBatteryLowEnabled,
+      alertPcOffEnabled: turningMasterOn && req.decryptedBody.alertPcOffEnabled === undefined
+        ? true
+        : req.decryptedBody.alertPcOffEnabled,
+      autoShutdownOnLowBattery: turningMasterOn && req.decryptedBody.autoShutdownOnLowBattery === undefined
+        ? true
+        : req.decryptedBody.autoShutdownOnLowBattery,
+    };
+    const updated = preferencesService.update(req.session.username, patch);
+
+    if (
+      (req.decryptedBody.autoShutdownOnLowBattery !== undefined || turningMasterOn) &&
+      deviceService.state.online &&
+      deviceService.state.bootId
+    ) {
+      deviceService
+        .triggerSetAutoShutdown({
+          username: req.session.username,
+          enabled: updated.autoShutdownOnLowBattery,
+          publishCommand,
+        })
+        .catch((err) => logger.warn('[UPS] Could not sync autoShutdown to Controller:', err?.message || err));
+    }
+
     return sendEncrypted(
       res,
       req,

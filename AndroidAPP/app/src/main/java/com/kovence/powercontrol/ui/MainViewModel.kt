@@ -47,6 +47,10 @@ data class MainUiState(
     val selectedForceShutdownMs: Int = 6000,
     val safetyConfirmEnabled: Boolean = false,
     val upsAlertsEnabled: Boolean = false,
+    val alertPowerOutageEnabled: Boolean = true,
+    val alertBatteryLowEnabled: Boolean = true,
+    val alertPcOffEnabled: Boolean = true,
+    val autoShutdownOnLowBattery: Boolean = true,
     val isSendingPower: Boolean = false,
     val isSendingHotspot: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -81,15 +85,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedRestartMs = cachedPrefs.restartDurationMs,
                 selectedForceShutdownMs = cachedPrefs.forceShutdownDurationMs,
                 safetyConfirmEnabled = cachedPrefs.safetyConfirmEnabled,
-                upsAlertsEnabled = cachedPrefs.upsAlertsEnabled
+                upsAlertsEnabled = cachedPrefs.upsAlertsEnabled,
+                alertPowerOutageEnabled = cachedPrefs.alertPowerOutageEnabled,
+                alertBatteryLowEnabled = cachedPrefs.alertBatteryLowEnabled,
+                alertPcOffEnabled = cachedPrefs.alertPcOffEnabled,
+                autoShutdownOnLowBattery = cachedPrefs.autoShutdownOnLowBattery
             )
         }
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
     private val toastedCommandIds = mutableSetOf<String>()
+
+    private fun reportError(message: String) {
+        _uiState.update { it.copy(bannerMessage = message, bannerIsError = true) }
+        _toastEvents.tryEmit(message)
+    }
 
     private var cooldownJob: Job? = null
     private val refreshMutex = Mutex()
@@ -192,9 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 } else {
                     // Transient network failure -> keep persisted session intact.
-                    _uiState.update {
-                        it.copy(bannerMessage = result.message, bannerIsError = true)
-                    }
+                    reportError(result.message)
                     null
                 }
             }
@@ -285,13 +296,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else if (result.statusCode == 401) {
                     handleSessionExpired(result.message)
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            isRefreshing = false,
-                            bannerMessage = result.message,
-                            bannerIsError = true
-                        )
-                    }
+                    _uiState.update { it.copy(isRefreshing = false) }
+                    reportError(result.message)
                 }
             }
             is ApiResult.Success -> {
@@ -302,83 +308,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectDuration(durationMs: Int) {
-        val clamped = durationMs.coerceIn(500, 700)
-        val current = _uiState.value
-        val next = UserPreferences(
-            pulseDurationMs = clamped,
-            restartDurationMs = current.selectedRestartMs,
-            forceShutdownDurationMs = current.selectedForceShutdownMs,
-            safetyConfirmEnabled = current.safetyConfirmEnabled,
-            upsAlertsEnabled = current.upsAlertsEnabled,
+    private fun snapshotCurrentPreferences(state: MainUiState = _uiState.value): UserPreferences {
+        return UserPreferences(
+            pulseDurationMs = state.selectedDurationMs,
+            restartDurationMs = state.selectedRestartMs,
+            forceShutdownDurationMs = state.selectedForceShutdownMs,
+            safetyConfirmEnabled = state.safetyConfirmEnabled,
+            upsAlertsEnabled = state.upsAlertsEnabled,
+            alertPowerOutageEnabled = state.alertPowerOutageEnabled,
+            alertBatteryLowEnabled = state.alertBatteryLowEnabled,
+            alertPcOffEnabled = state.alertPcOffEnabled,
+            autoShutdownOnLowBattery = state.autoShutdownOnLowBattery,
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    fun selectDuration(durationMs: Int) {
+        val clamped = durationMs.coerceIn(500, 700)
+        val previous = snapshotCurrentPreferences()
+        val next = previous.copy(pulseDurationMs = clamped)
         preferencesStore.save(next)
         _uiState.update { it.copy(selectedDurationMs = clamped) }
-        persistPreferencesToServer(pulseDurationMs = clamped, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = null)
+        persistPreferencesToServer(previous = previous, pulseDurationMs = clamped)
     }
 
     fun selectRestartDuration(durationMs: Int) {
         val clamped = durationMs.coerceIn(500, 700)
-        val current = _uiState.value
-        val next = UserPreferences(
-            pulseDurationMs = current.selectedDurationMs,
-            restartDurationMs = clamped,
-            forceShutdownDurationMs = current.selectedForceShutdownMs,
-            safetyConfirmEnabled = current.safetyConfirmEnabled,
-            upsAlertsEnabled = current.upsAlertsEnabled,
-            updatedAt = System.currentTimeMillis()
-        )
+        val previous = snapshotCurrentPreferences()
+        val next = previous.copy(restartDurationMs = clamped)
         preferencesStore.save(next)
         _uiState.update { it.copy(selectedRestartMs = clamped) }
-        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = clamped, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = null)
+        persistPreferencesToServer(previous = previous, restartDurationMs = clamped)
     }
 
     fun selectForceShutdownDuration(durationMs: Int) {
         val clamped = durationMs.coerceIn(4000, 8000)
-        val current = _uiState.value
-        val next = UserPreferences(
-            pulseDurationMs = current.selectedDurationMs,
-            restartDurationMs = current.selectedRestartMs,
-            forceShutdownDurationMs = clamped,
-            safetyConfirmEnabled = current.safetyConfirmEnabled,
-            upsAlertsEnabled = current.upsAlertsEnabled,
-            updatedAt = System.currentTimeMillis()
-        )
+        val previous = snapshotCurrentPreferences()
+        val next = previous.copy(forceShutdownDurationMs = clamped)
         preferencesStore.save(next)
         _uiState.update { it.copy(selectedForceShutdownMs = clamped) }
-        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = clamped, safetyConfirmEnabled = null, upsAlertsEnabled = null)
+        persistPreferencesToServer(previous = previous, forceShutdownDurationMs = clamped)
     }
 
     fun setSafetyConfirm(enabled: Boolean) {
-        val current = _uiState.value
-        val next = UserPreferences(
-            pulseDurationMs = current.selectedDurationMs,
-            restartDurationMs = current.selectedRestartMs,
-            forceShutdownDurationMs = current.selectedForceShutdownMs,
-            safetyConfirmEnabled = enabled,
-            upsAlertsEnabled = current.upsAlertsEnabled,
-            updatedAt = System.currentTimeMillis()
-        )
+        val previous = snapshotCurrentPreferences()
+        val next = previous.copy(safetyConfirmEnabled = enabled)
         preferencesStore.save(next)
         _uiState.update { it.copy(safetyConfirmEnabled = enabled) }
-        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = enabled, upsAlertsEnabled = null)
+        persistPreferencesToServer(previous = previous, safetyConfirmEnabled = enabled)
     }
 
     fun setUpsAlertsEnabled(enabled: Boolean) {
         val current = _uiState.value
-        val next = UserPreferences(
-            pulseDurationMs = current.selectedDurationMs,
-            restartDurationMs = current.selectedRestartMs,
-            forceShutdownDurationMs = current.selectedForceShutdownMs,
-            safetyConfirmEnabled = current.safetyConfirmEnabled,
-            upsAlertsEnabled = enabled,
-            updatedAt = System.currentTimeMillis()
-        )
+        val previous = snapshotCurrentPreferences(current)
+        // Turning master switch ON resets all sub-options to ON by default; user can customize afterward.
+        val next = if (enabled) {
+            previous.copy(
+                upsAlertsEnabled = true,
+                alertPowerOutageEnabled = true,
+                alertBatteryLowEnabled = true,
+                alertPcOffEnabled = true,
+                autoShutdownOnLowBattery = true
+            )
+        } else {
+            previous.copy(upsAlertsEnabled = false)
+        }
         preferencesStore.save(next)
-        _uiState.update { it.copy(upsAlertsEnabled = enabled) }
+        _uiState.update {
+            it.copy(
+                upsAlertsEnabled = next.upsAlertsEnabled,
+                alertPowerOutageEnabled = next.alertPowerOutageEnabled,
+                alertBatteryLowEnabled = next.alertBatteryLowEnabled,
+                alertPcOffEnabled = next.alertPcOffEnabled,
+                autoShutdownOnLowBattery = next.autoShutdownOnLowBattery
+            )
+        }
         PowerMonitorService.sync(getApplication(), current.session != null && enabled)
-        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = enabled)
+        persistPreferencesToServer(
+            previous = previous,
+            upsAlertsEnabled = enabled,
+            alertPowerOutageEnabled = if (enabled) true else null,
+            alertBatteryLowEnabled = if (enabled) true else null,
+            alertPcOffEnabled = if (enabled) true else null,
+            autoShutdownOnLowBattery = if (enabled) true else null
+        )
+    }
+
+    fun setAlertPowerOutageEnabled(enabled: Boolean) {
+        val previous = snapshotCurrentPreferences()
+        preferencesStore.save(previous.copy(alertPowerOutageEnabled = enabled))
+        _uiState.update { it.copy(alertPowerOutageEnabled = enabled) }
+        persistPreferencesToServer(previous = previous, alertPowerOutageEnabled = enabled)
+    }
+
+    fun setAlertBatteryLowEnabled(enabled: Boolean) {
+        val previous = snapshotCurrentPreferences()
+        preferencesStore.save(previous.copy(alertBatteryLowEnabled = enabled))
+        _uiState.update { it.copy(alertBatteryLowEnabled = enabled) }
+        persistPreferencesToServer(previous = previous, alertBatteryLowEnabled = enabled)
+    }
+
+    fun setAlertPcOffEnabled(enabled: Boolean) {
+        val previous = snapshotCurrentPreferences()
+        preferencesStore.save(previous.copy(alertPcOffEnabled = enabled))
+        _uiState.update { it.copy(alertPcOffEnabled = enabled) }
+        persistPreferencesToServer(previous = previous, alertPcOffEnabled = enabled)
+    }
+
+    fun setAutoShutdownOnLowBattery(enabled: Boolean) {
+        val previous = snapshotCurrentPreferences()
+        preferencesStore.save(previous.copy(autoShutdownOnLowBattery = enabled))
+        _uiState.update { it.copy(autoShutdownOnLowBattery = enabled) }
+        persistPreferencesToServer(previous = previous, autoShutdownOnLowBattery = enabled)
     }
 
     private fun applyPreferences(preferences: UserPreferences) {
@@ -390,37 +431,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedRestartMs = preferences.restartDurationMs,
                 selectedForceShutdownMs = preferences.forceShutdownDurationMs,
                 safetyConfirmEnabled = preferences.safetyConfirmEnabled,
-                upsAlertsEnabled = preferences.upsAlertsEnabled
+                upsAlertsEnabled = preferences.upsAlertsEnabled,
+                alertPowerOutageEnabled = preferences.alertPowerOutageEnabled,
+                alertBatteryLowEnabled = preferences.alertBatteryLowEnabled,
+                alertPcOffEnabled = preferences.alertPcOffEnabled,
+                autoShutdownOnLowBattery = preferences.autoShutdownOnLowBattery
             )
         }
         PowerMonitorService.sync(getApplication(), hasSession && preferences.upsAlertsEnabled)
     }
 
     private fun persistPreferencesToServer(
-        pulseDurationMs: Int?,
-        restartDurationMs: Int?,
-        forceShutdownDurationMs: Int?,
-        safetyConfirmEnabled: Boolean?,
-        upsAlertsEnabled: Boolean?,
+        previous: UserPreferences,
+        pulseDurationMs: Int? = null,
+        restartDurationMs: Int? = null,
+        forceShutdownDurationMs: Int? = null,
+        safetyConfirmEnabled: Boolean? = null,
+        upsAlertsEnabled: Boolean? = null,
+        alertPowerOutageEnabled: Boolean? = null,
+        alertBatteryLowEnabled: Boolean? = null,
+        alertPcOffEnabled: Boolean? = null,
+        autoShutdownOnLowBattery: Boolean? = null,
         allowRefresh: Boolean = true
     ) {
         val session = _uiState.value.session ?: return
         viewModelScope.launch {
-            when (val result = apiClient.updatePreferences(session, pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled)) {
+            when (
+                val result = apiClient.updatePreferences(
+                    session = session,
+                    pulseDurationMs = pulseDurationMs,
+                    restartDurationMs = restartDurationMs,
+                    forceShutdownDurationMs = forceShutdownDurationMs,
+                    safetyConfirmEnabled = safetyConfirmEnabled,
+                    upsAlertsEnabled = upsAlertsEnabled,
+                    alertPowerOutageEnabled = alertPowerOutageEnabled,
+                    alertBatteryLowEnabled = alertBatteryLowEnabled,
+                    alertPcOffEnabled = alertPcOffEnabled,
+                    autoShutdownOnLowBattery = autoShutdownOnLowBattery
+                )
+            ) {
                 is ApiResult.Success -> applyPreferences(result.data)
                 is ApiResult.Failure -> {
                     if (result.statusCode == 401 && allowRefresh) {
                         val refreshed = tryRefreshSession(force = true)
                         if (refreshed != null) {
-                            persistPreferencesToServer(pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled, allowRefresh = false)
-                        }
-                    } else if (result.statusCode != 401) {
-                        _uiState.update {
-                            it.copy(
-                                bannerMessage = "Could not sync preference: ${result.message}",
-                                bannerIsError = true
+                            persistPreferencesToServer(
+                                previous = previous,
+                                pulseDurationMs = pulseDurationMs,
+                                restartDurationMs = restartDurationMs,
+                                forceShutdownDurationMs = forceShutdownDurationMs,
+                                safetyConfirmEnabled = safetyConfirmEnabled,
+                                upsAlertsEnabled = upsAlertsEnabled,
+                                alertPowerOutageEnabled = alertPowerOutageEnabled,
+                                alertBatteryLowEnabled = alertBatteryLowEnabled,
+                                alertPcOffEnabled = alertPcOffEnabled,
+                                autoShutdownOnLowBattery = autoShutdownOnLowBattery,
+                                allowRefresh = false
                             )
                         }
+                    } else if (result.statusCode != 401) {
+                        // Revert UI back to last confirmed state so unsaved changes never appear applied.
+                        applyPreferences(previous)
+                        reportError(result.message)
                     }
                 }
             }
@@ -468,30 +540,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (finalResult.statusCode == 401) {
                         handleSessionExpired(finalResult.message)
                     } else {
-                        _uiState.update {
-                            it.copy(
-                                isSendingPower = false,
-                                bannerMessage = finalResult.message,
-                                bannerIsError = true
-                            )
-                        }
+                        _uiState.update { it.copy(isSendingPower = false) }
+                        reportError(finalResult.message)
                         if (finalResult.statusCode == 503 || finalResult.statusCode == 409) {
                             refreshState()
                         }
                     }
                 }
                 is ApiResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingPower = false,
-                            bannerMessage = if (finalResult.data.deduplicated) {
-                                "Duplicate click prevented."
-                            } else {
-                                "Command sent (${durationMs} ms)..."
-                            },
-                            bannerIsError = false
-                        )
+                    if (finalResult.data.deduplicated) {
+                        _toastEvents.tryEmit("Duplicate click prevented.")
                     }
+                    _uiState.update { it.copy(isSendingPower = false, bannerMessage = null, bannerIsError = false) }
                     applyCommandUpdate(finalResult.data.command)
                     applyDeviceState(finalResult.data.state, null)
                 }
@@ -535,30 +595,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (finalResult.statusCode == 401) {
                         handleSessionExpired(finalResult.message)
                     } else {
-                        _uiState.update {
-                            it.copy(
-                                isSendingPower = false,
-                                bannerMessage = finalResult.message,
-                                bannerIsError = true
-                            )
-                        }
+                        _uiState.update { it.copy(isSendingPower = false) }
+                        reportError(finalResult.message)
                         if (finalResult.statusCode == 503 || finalResult.statusCode == 409) {
                             refreshState()
                         }
                     }
                 }
                 is ApiResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingPower = false,
-                            bannerMessage = if (finalResult.data.deduplicated) {
-                                "Duplicate restart prevented."
-                            } else {
-                                "Restart command sent (${durationMs} ms)..."
-                            },
-                            bannerIsError = false
-                        )
+                    if (finalResult.data.deduplicated) {
+                        _toastEvents.tryEmit("Duplicate restart prevented.")
                     }
+                    _uiState.update { it.copy(isSendingPower = false, bannerMessage = null, bannerIsError = false) }
                     applyCommandUpdate(finalResult.data.command)
                     applyDeviceState(finalResult.data.state, null)
                 }
@@ -623,30 +671,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (finalResult.statusCode == 401) {
                         handleSessionExpired(finalResult.message)
                     } else {
-                        _uiState.update {
-                            it.copy(
-                                isSendingPower = false,
-                                bannerMessage = finalResult.message,
-                                bannerIsError = true
-                            )
-                        }
+                        _uiState.update { it.copy(isSendingPower = false) }
+                        reportError(finalResult.message)
                         if (finalResult.statusCode == 503 || finalResult.statusCode == 409) {
                             refreshState()
                         }
                     }
                 }
                 is ApiResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isSendingPower = false,
-                            bannerMessage = if (finalResult.data.deduplicated) {
-                                "Duplicate force shutdown prevented."
-                            } else {
-                                "Force shutdown sent (${durationSec}s)..."
-                            },
-                            bannerIsError = false
-                        )
+                    if (finalResult.data.deduplicated) {
+                        _toastEvents.tryEmit("Duplicate force shutdown prevented.")
                     }
+                    _uiState.update { it.copy(isSendingPower = false, bannerMessage = null, bannerIsError = false) }
                     applyCommandUpdate(finalResult.data.command)
                     applyDeviceState(finalResult.data.state, null)
                 }
@@ -690,13 +726,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (finalResult.statusCode == 401) {
                         handleSessionExpired(finalResult.message)
                     } else {
-                        _uiState.update {
-                            it.copy(
-                                isSendingHotspot = false,
-                                bannerMessage = finalResult.message,
-                                bannerIsError = true
-                            )
-                        }
+                        _uiState.update { it.copy(isSendingHotspot = false) }
+                        reportError(finalResult.message)
                     }
                 }
                 is ApiResult.Success -> {
@@ -747,6 +778,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "Controller hotspot turned off"
             }
             _toastEvents.tryEmit(toastText)
+        } else if (record.action == "POWER_PULSE" && record.status == "completed" && record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
+        ) {
+            _toastEvents.tryEmit("Power pulse completed ($durationLabel)")
+        } else if (record.status == "duplicate" && record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add("${record.cmdId}_dup") }
+        ) {
+            _toastEvents.tryEmit("Duplicate command blocked by Controller.")
+        } else if (record.status in setOf("expired", "rejected", "busy", "timeout", "failed") &&
+            record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add("${record.cmdId}_${record.status}") }
+        ) {
+            _toastEvents.tryEmit(record.error ?: "Command ${record.status}.")
         }
 
         _uiState.update { prev ->

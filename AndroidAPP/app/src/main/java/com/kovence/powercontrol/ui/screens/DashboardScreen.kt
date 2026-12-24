@@ -1,6 +1,11 @@
 package com.kovence.powercontrol.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -39,7 +44,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
@@ -140,11 +144,14 @@ fun DashboardScreen(
     onSelectForceShutdownDuration: (Int) -> Unit,
     onToggleSafetyConfirm: (Boolean) -> Unit,
     onToggleUpsAlerts: (Boolean) -> Unit,
+    onToggleAlertPowerOutage: (Boolean) -> Unit,
+    onToggleAlertBatteryLow: (Boolean) -> Unit,
+    onToggleAlertPcOff: (Boolean) -> Unit,
+    onToggleAutoShutdownLowBattery: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRefresh: () -> Unit,
     onOpenConfig: () -> Unit,
     onLogout: () -> Unit,
-    onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -534,39 +541,6 @@ fun DashboardScreen(
                     contentDescription = "Sign out",
                     onClick = onLogout
                 )
-            }
-        }
-
-        // Transient notification banner
-        if (!uiState.bannerMessage.isNullOrBlank()) {
-            val bgColor = if (uiState.bannerIsError) AccentRedTint else SurfaceElevated
-            val borderColor = if (uiState.bannerIsError) AccentRed.copy(alpha = 0.45f) else BorderStrong
-            val textColor = if (uiState.bannerIsError) AccentRed else TextPrimary
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = bgColor,
-                border = BorderStroke(1.dp, borderColor)
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = uiState.bannerMessage,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = textColor,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismissBanner, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
             }
         }
 
@@ -1283,6 +1257,52 @@ fun DashboardScreen(
                         )
                     )
                 }
+                AnimatedVisibility(
+                    visible = uiState.upsAlertsEnabled,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CanvasRecessed,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AlertSubToggleRow(
+                                title = "Electricity Outage",
+                                subtitle = "Call on 10s power-loss pulse",
+                                checked = uiState.alertPowerOutageEnabled,
+                                onCheckedChange = onToggleAlertPowerOutage
+                            )
+                            HorizontalDivider(color = BorderSubtle)
+                            AlertSubToggleRow(
+                                title = "Low UPS Battery",
+                                subtitle = "Call on 2s low-charge pulse",
+                                checked = uiState.alertBatteryLowEnabled,
+                                onCheckedChange = onToggleAlertBatteryLow
+                            )
+                            HorizontalDivider(color = BorderSubtle)
+                            AlertSubToggleRow(
+                                title = "Unexpected PC OFF",
+                                subtitle = "Call when PC turns OFF outside manual control",
+                                checked = uiState.alertPcOffEnabled,
+                                onCheckedChange = onToggleAlertPcOff
+                            )
+                            HorizontalDivider(color = BorderSubtle)
+                            AlertSubToggleRow(
+                                title = "Auto-Shutdown on Low Battery",
+                                subtitle = if (state.online) {
+                                    "Graceful pulse after 2 min if PC is ON"
+                                } else {
+                                    "Syncs to Controller when online"
+                                },
+                                checked = uiState.autoShutdownOnLowBattery,
+                                onCheckedChange = onToggleAutoShutdownLowBattery
+                            )
+                        }
+                    }
+                }
                 if (uiState.upsAlertsEnabled && !isBatteryUnrestricted) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1696,6 +1716,48 @@ private fun PowerCaption(
 }
 
 @Composable
+private fun AlertSubToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (checked) TextPrimary else TextSecondary,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TextPrimary,
+                checkedTrackColor = AccentBlue,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = SurfaceElevated,
+                uncheckedBorderColor = BorderStrong
+            )
+        )
+    }
+}
+
+@Composable
 private fun StatusPill(
     label: String,
     color: Color,
@@ -1846,10 +1908,11 @@ private fun FreeHeapTile(
 ) {
     val safeTotal = totalHeapBytes.coerceAtLeast(1L)
     val freeRatio = freeHeapBytes?.let { (it.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f) } ?: 0f
+    val usedRatio = (1f - freeRatio).coerceIn(0f, 1f)
     val freePercent = (freeRatio * 100f).toInt()
     val freeKb = freeHeapBytes?.let { String.format(Locale.US, "%.1f", it / 1024f) }
     val totalKb = String.format(Locale.US, "%.0f", safeTotal / 1024f)
-    val barColor = when {
+    val statusColor = when {
         freeHeapBytes == null -> BorderStrong
         freePercent >= 25 -> AccentGreen
         freePercent >= 15 -> AccentAmber
@@ -1864,7 +1927,7 @@ private fun FreeHeapTile(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconWell(icon = Icons.Rounded.Memory, tint = if (freeHeapBytes != null) barColor else TextMuted)
+                IconWell(icon = Icons.Rounded.Memory, tint = if (freeHeapBytes != null) statusColor else TextMuted)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "FREE HEAP",
@@ -1885,21 +1948,38 @@ private fun FreeHeapTile(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(SurfaceElevated)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (freeHeapBytes != null) SurfaceCard else SurfaceElevated)
                 ) {
-                    if (freeRatio > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(freeRatio)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(barColor)
-                        )
+                    if (freeHeapBytes != null) {
+                        if (usedRatio > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(usedRatio)
+                                    .fillMaxHeight()
+                                    .background(AccentRed)
+                            )
+                        }
+                        if (usedRatio > 0f && freeRatio > 0f) {
+                            Spacer(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(SurfaceCard)
+                            )
+                        }
+                        if (freeRatio > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(freeRatio)
+                                    .fillMaxHeight()
+                                    .background(AccentGreen)
+                            )
+                        }
                     }
                 }
                 if (freeHeapBytes != null) {
@@ -1907,7 +1987,7 @@ private fun FreeHeapTile(
                     Text(
                         text = "$freePercent% free",
                         style = MaterialTheme.typography.labelSmall,
-                        color = barColor,
+                        color = AccentGreen,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )

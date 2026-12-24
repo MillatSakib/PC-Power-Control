@@ -197,7 +197,11 @@ class ApiClient(
         restartDurationMs: Int? = null,
         forceShutdownDurationMs: Int? = null,
         safetyConfirmEnabled: Boolean? = null,
-        upsAlertsEnabled: Boolean? = null
+        upsAlertsEnabled: Boolean? = null,
+        alertPowerOutageEnabled: Boolean? = null,
+        alertBatteryLowEnabled: Boolean? = null,
+        alertPcOffEnabled: Boolean? = null,
+        autoShutdownOnLowBattery: Boolean? = null
     ): ApiResult<UserPreferences> {
         val path = "/api/preferences"
         val payload = JSONObject().apply {
@@ -206,6 +210,10 @@ class ApiClient(
             if (forceShutdownDurationMs != null) put("forceShutdownDurationMs", forceShutdownDurationMs.coerceIn(4000, 8000))
             if (safetyConfirmEnabled != null) put("safetyConfirmEnabled", safetyConfirmEnabled)
             if (upsAlertsEnabled != null) put("upsAlertsEnabled", upsAlertsEnabled)
+            if (alertPowerOutageEnabled != null) put("alertPowerOutageEnabled", alertPowerOutageEnabled)
+            if (alertBatteryLowEnabled != null) put("alertBatteryLowEnabled", alertBatteryLowEnabled)
+            if (alertPcOffEnabled != null) put("alertPcOffEnabled", alertPcOffEnabled)
+            if (autoShutdownOnLowBattery != null) put("autoShutdownOnLowBattery", autoShutdownOnLowBattery)
         }
         val result = executeEncryptedPut(
             path = path,
@@ -218,6 +226,40 @@ class ApiClient(
             is ApiResult.Failure -> result
             is ApiResult.Success -> {
                 val prefsJson = result.data.optJSONObject("preferences") ?: JSONObject()
+                // Detect older backends that silently ignore new preference fields and return 200 OK.
+                if (restartDurationMs != null && !prefsJson.has("restartDurationMs")) {
+                    return ApiResult.Failure(
+                        "Server needs an update to save restart timing.",
+                        "SERVER_OUTDATED",
+                        200
+                    )
+                }
+                if (upsAlertsEnabled != null && !prefsJson.has("upsAlertsEnabled")) {
+                    return ApiResult.Failure(
+                        "Server needs an update to save UPS alert settings.",
+                        "SERVER_OUTDATED",
+                        200
+                    )
+                }
+                if (
+                    (alertPowerOutageEnabled != null && !prefsJson.has("alertPowerOutageEnabled")) ||
+                    (alertBatteryLowEnabled != null && !prefsJson.has("alertBatteryLowEnabled")) ||
+                    (alertPcOffEnabled != null && !prefsJson.has("alertPcOffEnabled")) ||
+                    (autoShutdownOnLowBattery != null && !prefsJson.has("autoShutdownOnLowBattery"))
+                ) {
+                    return ApiResult.Failure(
+                        "Server needs an update to save alert options.",
+                        "SERVER_OUTDATED",
+                        200
+                    )
+                }
+                if (forceShutdownDurationMs != null && !prefsJson.has("forceShutdownDurationMs")) {
+                    return ApiResult.Failure(
+                        "Server needs an update to save force shutdown timing.",
+                        "SERVER_OUTDATED",
+                        200
+                    )
+                }
                 ApiResult.Success(UserPreferences.fromJson(prefsJson))
             }
         }
@@ -516,11 +558,18 @@ class ApiClient(
             return ApiResult.Failure("Malformed JSON response (HTTP $statusCode).", "BAD_JSON", statusCode)
         }
 
-        // Handle unencrypted auth error before session envelope decryption (e.g. expired bearer token).
+        // Handle unencrypted auth or missing-route responses (e.g. expired token or outdated server).
         if (!json.has("ct") && statusCode == 401) {
             return ApiResult.Failure(
                 message = json.optString("message", "Session expired. Please sign in again."),
                 code = json.optString("error", "UNAUTHORIZED"),
+                statusCode = statusCode
+            )
+        }
+        if (!json.has("ct") && statusCode == 404) {
+            return ApiResult.Failure(
+                message = "Feature unavailable on server — please update the backend.",
+                code = json.optString("error", "SERVER_OUTDATED"),
                 statusCode = statusCode
             )
         }

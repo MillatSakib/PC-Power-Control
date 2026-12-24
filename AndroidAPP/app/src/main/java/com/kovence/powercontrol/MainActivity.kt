@@ -150,11 +150,14 @@ class MainActivity : ComponentActivity() {
                                     if (enabled) requestNotificationPermissionIfNeeded()
                                     viewModel.setUpsAlertsEnabled(enabled)
                                 },
+                                onToggleAlertPowerOutage = viewModel::setAlertPowerOutageEnabled,
+                                onToggleAlertBatteryLow = viewModel::setAlertBatteryLowEnabled,
+                                onToggleAlertPcOff = viewModel::setAlertPcOffEnabled,
+                                onToggleAutoShutdownLowBattery = viewModel::setAutoShutdownOnLowBattery,
                                 onOpenBatterySettings = { openBatteryOptimizationSettings() },
                                 onRefresh = viewModel::refreshState,
                                 onOpenConfig = { showNodeMcuConfig = true },
                                 onLogout = viewModel::logout,
-                                onDismissBanner = viewModel::dismissBanner,
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }

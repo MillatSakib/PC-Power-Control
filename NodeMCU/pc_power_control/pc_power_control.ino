@@ -109,6 +109,7 @@ uint32_t g_pendingUpsPulseMs = 0;
 uint32_t g_pendingUpsQueuedAt = 0;
 bool g_autoShutdownPending = false;
 uint32_t g_autoShutdownAt = 0;
+bool g_autoShutdownEnabled = USE_UPS_AUTO_SHUTDOWN;
 
 // Periodic onboard LED heartbeat state (OFF 60s -> ON 5s -> repeat) + non-blocking blink feedback
 bool g_statusLedOn = false;
@@ -141,6 +142,32 @@ static inline void writeRestartRelayOutput(bool active) {
 static inline bool readUpsInputActive() {
   bool high = (digitalRead(UPS_INPUT_PIN) == HIGH);
   return UPS_INPUT_ACTIVE_HIGH ? high : !high;
+}
+
+static void loadUpsConfig() {
+  g_autoShutdownEnabled = USE_UPS_AUTO_SHUTDOWN;
+  if (!LittleFS.exists(UPS_CONFIG_PATH)) return;
+  File f = LittleFS.open(UPS_CONFIG_PATH, "r");
+  if (!f) return;
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (!err && doc["autoShutdown"].is<bool>()) {
+    g_autoShutdownEnabled = doc["autoShutdown"].as<bool>();
+  }
+  Serial.printf("[UPS] Config loaded: autoShutdown=%d\n", g_autoShutdownEnabled ? 1 : 0);
+}
+
+static void saveUpsConfig() {
+  File f = LittleFS.open(UPS_CONFIG_PATH, "w");
+  if (!f) {
+    Serial.println("[UPS] Failed to persist ups_config.json");
+    return;
+  }
+  JsonDocument doc;
+  doc["autoShutdown"] = g_autoShutdownEnabled;
+  serializeJson(doc, f);
+  f.close();
 }
 
 static void queueUpsEvent(const char* eventName, uint32_t pulseMs, uint32_t now) {
@@ -225,13 +252,15 @@ static void handleUpsInput(uint32_t now) {
       queueUpsEvent("BATTERY_LOW", pulseMs, now);
       queueLedBlink(6, 70);
       Serial.printf("[UPS] BATTERY_LOW detected (%u ms)\n", pulseMs);
-      if (USE_UPS_AUTO_SHUTDOWN && g_pcState == PcState::ON) {
+      if (g_autoShutdownEnabled && g_pcState == PcState::ON) {
         g_autoShutdownPending = true;
         g_autoShutdownAt = now + UPS_LOW_BATT_AUTO_SHUTDOWN_MS;
         Serial.printf("[UPS] Safe auto-shutdown scheduled in %us\n",
                       static_cast<unsigned>(UPS_LOW_BATT_AUTO_SHUTDOWN_MS / 1000UL));
-      } else if (USE_UPS_AUTO_SHUTDOWN) {
+      } else if (g_autoShutdownEnabled) {
         Serial.println("[UPS] Auto-shutdown skipped (PC is not ON).");
+      } else {
+        Serial.println("[UPS] Auto-shutdown disabled by user setting.");
       }
     } else {
       Serial.println("[UPS] BATTERY_LOW suppressed (cooldown active).");
@@ -245,11 +274,13 @@ static void handleUpsInput(uint32_t now) {
 static void updateAutoShutdown(uint32_t now) {
   if (!g_autoShutdownPending) return;
 
-  if (g_pcState != PcState::ON) {
+  if (!g_autoShutdownEnabled || g_pcState != PcState::ON) {
     g_autoShutdownPending = false;
     g_telemetryDirty = true;
     g_stateChangeTelemetry = true;
-    Serial.println("[UPS] Auto-shutdown cancelled (PC is no longer ON).");
+    Serial.println(!g_autoShutdownEnabled
+                       ? "[UPS] Auto-shutdown cancelled (disabled by setting)."
+                       : "[UPS] Auto-shutdown cancelled (PC is no longer ON).");
     return;
   }
 
@@ -416,6 +447,7 @@ static void publishTelemetry() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = getUptimeSec(millis());
   doc["freeHeap"] = ESP.getFreeHeap();
+  doc["autoShutdownEnabled"] = g_autoShutdownEnabled;
   doc["autoShutdownSec"] = getAutoShutdownRemainingSec(millis());
   if (g_pendingUpsEvent[0] != '\0') {
     doc["upsEvent"] = g_pendingUpsEvent;
@@ -562,11 +594,12 @@ static void handleDecryptedCommand(const char* plainJson) {
   const bool isEnableAp = (strcmp(action, "ENABLE_AP") == 0);
   const bool isResetAp = (strcmp(action, "RESET_AP") == 0);
   const bool isDisableAp = (strcmp(action, "DISABLE_AP") == 0);
+  const bool isSetAutoShutdown = (strcmp(action, "SET_AUTO_SHUTDOWN") == 0);
   const bool isApAction = (isEnableAp || isResetAp || isDisableAp);
   uint32_t requestedMs = doc["durationMs"] |
       (isForceShutdown ? FORCE_SHUTDOWN_DEFAULT_MS : RELAY_DEFAULT_PULSE_MS);
 
-  if (!isPowerPulse && !isForceShutdown && !isRestart && !isApAction) {
+  if (!isPowerPulse && !isForceShutdown && !isRestart && !isApAction && !isSetAutoShutdown) {
     if (strlen(cmdId) > 0) publishAck(cmdId, "rejected", "Unsupported action.");
     return;
   }
@@ -607,6 +640,28 @@ static void handleDecryptedCommand(const char* plainJson) {
   }
 
   uint32_t now = millis();
+
+  // Remote auto-shutdown setting (never touches relay mutex or cooldown).
+  if (isSetAutoShutdown) {
+    if (!doc["enabled"].is<bool>()) {
+      publishAck(cmdId, "rejected", "Missing boolean enabled field.");
+      return;
+    }
+    g_replayGuard.record(cmdId, sessionId, seq);
+    g_autoShutdownEnabled = doc["enabled"].as<bool>();
+    saveUpsConfig();
+    if (!g_autoShutdownEnabled && g_autoShutdownPending) {
+      g_autoShutdownPending = false;
+      Serial.println("[UPS] Pending auto-shutdown cancelled remotely.");
+    }
+    g_telemetryDirty = true;
+    g_stateChangeTelemetry = true;
+    Serial.printf("[UPS] Remote autoShutdown -> %s\n", g_autoShutdownEnabled ? "ON" : "OFF");
+    publishAck(cmdId, "completed",
+               g_autoShutdownEnabled ? "Low-battery auto-shutdown enabled."
+                                     : "Low-battery auto-shutdown disabled.");
+    return;
+  }
 
   // Remote hotspot management commands (never touch the relay or cooldown!).
   if (isApAction) {
@@ -874,6 +929,7 @@ void setup() {
   WiFi.persistent(false);
   WiFi.hostname(MQTT_CLIENT_ID);
   g_portal.begin(isMqttConnectedCb, onStaConfigChanged, markTelemetryDirtyCb, queueLedBlink);
+  loadUpsConfig();
 
   g_mqtt.setServer(MQTT_HOST, MQTT_PORT);
   g_mqtt.setClientId(MQTT_CLIENT_ID);

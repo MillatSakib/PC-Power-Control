@@ -6,13 +6,17 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
 
 ![PC Power Control Real Android App UI Showcase](../docs/app-ui-showcase.png)
 
-| Online Control | Force Shutdown (Hold) | PC-ON Guard Dialog | Live Telemetry & Logs |
+| Power Control | Restart Mode (`D6`) | Force Shutdown (Hold) | UPS & Power Call Alerts |
 |---|---|---|---|
-| <img src="../docs/screenshots/dashboard-online.png" width="185" alt="Online Dashboard" /> | <img src="../docs/screenshots/dashboard-force-shutdown.png" width="185" alt="Force Shutdown Mode" /> | <img src="../docs/screenshots/confirm-dialog-pc-on.png" width="185" alt="PC ON Safety Dialog" /> | <img src="../docs/screenshots/dashboard-telemetry.png" width="185" alt="Live Telemetry and History" /> |
+| <img src="../docs/screenshots/dashboard-online.png" width="185" alt="Online Power Dashboard" /> | <img src="../docs/screenshots/dashboard-restart.png" width="185" alt="Restart Mode Tab" /> | <img src="../docs/screenshots/dashboard-force-shutdown.png" width="185" alt="Force Shutdown Mode" /> | <img src="../docs/screenshots/dashboard-ups-alerts.png" width="185" alt="Expanded UPS and Power Call Alerts" /> |
 
-| Sign In (with Config Tab) | Config NodeMCU (Logged Out) | Config NodeMCU (Remote + Local) | Offline Fail-Safe |
+| Incoming Call Alert | Low-Batt Auto-Shutdown | Live Telemetry & Logs | PC-ON Guard Dialog |
 |---|---|---|---|
-| <img src="../docs/screenshots/login-clean.png" width="185" alt="Sign In Screen with Config NodeMCU Tab" /> | <img src="../docs/screenshots/config-nodemcu.png" width="185" alt="Config NodeMCU Provisioning Screen" /> | <img src="../docs/screenshots/config-nodemcu-remote.png" width="185" alt="Logged-in Config NodeMCU Remote Controls" /> | <img src="../docs/screenshots/dashboard-offline.png" width="185" alt="Offline Fail-Safe State" /> |
+| <img src="../docs/screenshots/incoming-call-alert.png" width="185" alt="Incoming Power Alert Call Screen" /> | <img src="../docs/screenshots/dashboard-auto-shutdown.png" width="185" alt="Low Battery Auto-Shutdown Countdown" /> | <img src="../docs/screenshots/dashboard-telemetry.png" width="185" alt="Live Telemetry and History" /> | <img src="../docs/screenshots/confirm-dialog-pc-on.png" width="185" alt="PC ON Safety Dialog" /> |
+
+| Sign In (with Config Tab) | Config Controller (Logged Out) | Config Controller (Remote + Local) | Offline Fail-Safe |
+|---|---|---|---|
+| <img src="../docs/screenshots/login-clean.png" width="185" alt="Sign In Screen with Config Controller Tab" /> | <img src="../docs/screenshots/config-nodemcu.png" width="185" alt="Config Controller Provisioning Screen" /> | <img src="../docs/screenshots/config-nodemcu-remote.png" width="185" alt="Logged-in Config Controller Remote Controls" /> | <img src="../docs/screenshots/dashboard-offline.png" width="185" alt="Offline Fail-Safe State" /> |
 
 ## Features
 - **Environment-driven Configuration**: Reads `API_BASE_URL`, `APP_PAYLOAD_KEY_HEX`, `APP_KEY_ID`, and `DEFAULT_DEVICE_ID` from OS env vars, `AndroidAPP/.env`, or `local.properties` into `BuildConfig` (never hardcoded in Kotlin).
@@ -32,9 +36,10 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
   - UI strictly abstracts hardware as **`Controller`** (never exposes microcontroller name).
   - Rollover-safe uptime formatter (`s`, `m`, `h`, `d`, `mo`, `y`).
 - **Clean, Zero-Jank Telemetry UX**:
-  - Shows **`Syncing...` / `Loading...`** on cold launch until the first real server snapshot arrives (never falsely flashes `NodeMCU Offline`).
+  - Shows **`Syncing...` / `Loading...`** on cold launch until the first real server snapshot arrives (never falsely flashes `Controller Offline`).
+  - **Toast-only** transient feedback for command completions, errors, and outdated-server detection (zero sticky inline banners).
   - Decluttered dashboard (no protocol badge/footer jargon), 12-hour **AM/PM** timestamps (`ThreadLocal<SimpleDateFormat>`), cached WebSocket session key, and draw-phase `PulsingDot` / `ForceShutdownRing` animations.
-  - Live PC state (`ON`/`OFF`/`UNKNOWN`), LDR threshold track, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock, `Free Heap` (`KB` + `% free`), and command audit history. Auto-disables and clears stale metrics when NodeMCU goes offline (`3s` watchdog).
+  - Live PC state (`ON`/`OFF`/`UNKNOWN`), LDR threshold track, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime (`s`/`m`/`h`/`d`/`mo`/`y`), `NTP` clock, **`FREE HEAP` red (used) / green (free) bar** (`KB` + `% free`), and command audit history. Auto-disables and clears stale metrics when Controller goes offline (`3s` watchdog).
 - **NodeMCU Wi-Fi & Hotspot Configuration (`Config NodeMCU`)**:
   - Accessible both as a **`Sign In | Config NodeMCU`** tab when **logged out** and via the **Tune/Settings icon** in the **Dashboard** header when **logged in**.
   - Binds HTTP requests directly to the phone's Wi-Fi `Network` via `ConnectivityManager` so `http://192.168.4.1` works reliably even when **Mobile Data is ON**.
