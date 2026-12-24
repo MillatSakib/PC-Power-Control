@@ -13,7 +13,19 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
   - Non-blocking `millis()` relay shutoff (wrap-safe) guarantees the relay always returns `LOW` even if Wi-Fi drops mid-pulse.
 - **Safe Boot GPIO**: Uses `D2` (`GPIO4`, Right Pin 3 on `HW-625`) — high-impedance on reset, zero boot glitch *(switched from `D1`/`GPIO5` during hardware testing)*.
 - **LDR Power LED Detection**: 8x oversampled + EMA-smoothed ADC on `A0` sampled every `1 s` with hysteresis (`650` ON / `450` OFF demo range) + `1500 ms` debounce (2 consecutive readings). Sends `1 Hz` heartbeats (QoS 1) and immediate state-change telemetry (QoS 2).
-- **Periodic Onboard LED Heartbeat**: Built-in LED (`D4`) stays **OFF for 1 minute**, turns **ON for 5 seconds**, and repeats continuously (non-blocking).
+- **Hotspot Provisioning & Dual Hardware Reset (`wifi_config_portal.h`)**:
+  - Persists router Wi-Fi (`staSsid`, `staPass`) and custom SoftAP (`apSsid`, `apPass`) credentials in **`LittleFS`** (`/net_config.json`), falling back cleanly to `secrets.h` defaults if missing or corrupt.
+  - **Smart Auto-AP + On-Demand SoftAP** (`AP_ALWAYS_ON = false` default in `config.h` to preserve BearSSL MQTTS heap): starts `PowerCtrl-Setup` (`192.168.4.1`, WPA2-PSK, `max_connection = 1`) automatically if router Wi-Fi stays disconnected `> 15 s`, on demand for `10 min` via remote MQTT (`ENABLE_AP`), or via physical button hold.
+  - **Authenticated Local HTTP JSON API (`192.168.4.1:80`)**:
+    - `GET /api/ping` — unauthenticated connection check (`deviceId`, `apSsid`, `apRemainingSec`).
+    - `GET /api/status`, `GET /api/scan` (async scan — non-blocking!), `POST /api/wifi`, `POST /api/ap` (`8–63` char WPA2 enforced), `POST /api/ap/reset`, `POST /api/ap/off` — all require constant-time **`X-Setup-Key`** matching the current Hotspot password.
+  - **Dual Reset Triggers (zero extra soldering required)**:
+    - Built-in **`FLASH` button (`D3` / `GPIO0`, active-LOW after boot)** **AND** dedicated external push switch / jumper pin **`D5` (`GPIO14`, Right Pin 8) ↔ `G` (Right Pin 7)**.
+    - Hold **`2s`** (1 blink): Enable Hotspot for `10 min`.
+    - Hold **`5s`** (2 blinks → 5 blinks on release): Reset Hotspot SSID/password to `secrets.h` defaults (keeps router Wi-Fi intact).
+    - Hold **`10s`** (4 blinks → 8 blinks on release): Full network reset (Hotspot + Router Wi-Fi back to `secrets.h` defaults).
+    - Boot-safe: if a jumper is accidentally left shorted at power-on, it is ignored until released once.
+- **Periodic Onboard LED Heartbeat**: Built-in LED (`D4`) stays **OFF for 1 minute**, turns **ON for 5 seconds**, and repeats continuously (plus non-blocking blink feedback on button holds).
 - **Low Stack Usage**: Heavy buffers and BearSSL contexts live off the 4 KB ESP8266 continuation stack (`encryptToEnvelope()` frame is 96 bytes), and MQTT callbacks defer work safely to `loop()`.
 
 ---
@@ -30,6 +42,7 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 | `3V` (`3.3V`) | **Left Pin 11** | LDR Leg 1 | Red | Place LDR directly over PC Power LED |
 | `D2` (`GPIO4`) | **Right Pin 3** | Relay `IN` | Orange | Safe boot pin (no reset glitch); active-LOW default |
 | `G` (`GND`) | **Right Pin 7** | Relay `GND` | Black | Shared ground |
+| `D5` (`GPIO14`) | **Right Pin 8** | Optional Reset Push Switch / Jumper (to `G` / Right Pin 7) | Purple | Hold `2s` AP ON, `5s` Hotspot reset, `10s` full Wi-Fi reset (built-in `FLASH`/`D3` works too!) |
 | Relay `COM` | Screw Terminal | Motherboard `PWR_SW` Pin 1 | Teal | Parallel with case power button |
 | Relay `NO` | Screw Terminal | Motherboard `PWR_SW` Pin 2 | Teal | Dry contact only — **NO AC power!** |
 | Relay `NC` | Screw Terminal | *Not Connected* | — | Leave empty |
@@ -46,7 +59,8 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
    cp pc_power_control/secrets.example.h pc_power_control/secrets.h
    ```
 2. Edit `pc_power_control/secrets.h`:
-   - `WIFI_SSID` / `WIFI_PASSWORD` — must be **2.4 GHz** Wi-Fi (match exact spaces/trailing spaces!).
+   - `WIFI_SSID` / `WIFI_PASSWORD` — must be **2.4 GHz** Wi-Fi (match exact spaces/trailing spaces!). Factory default; can be updated anytime via the app's **Config NodeMCU** screen.
+   - `AP_DEFAULT_SSID` / `AP_DEFAULT_PASSWORD` — factory default setup hotspot (`WPA2-PSK`, min `8` chars). Used for initial access and when resetting a forgotten hotspot password.
    - `MQTT_HOST` — VPS MQTT domain (`mqtt.<your-domain>`) or LAN IP (`192.168.x.x`).
    - `MQTT_PORT` — **`8883`** for MQTTS (default).
    - `MQTT_USERNAME` / `MQTT_PASSWORD` — must match Mosquitto `passwd` file.
@@ -123,6 +137,8 @@ Press **`Ctrl+C`** to exit the Serial Monitor (always close it before re-uploadi
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
+| Forgot Hotspot password | Hold onboard **`FLASH` (`D3`)** or **`D5` ↔ `G`** push switch for **`5s`** to reset Hotspot to `AP_DEFAULT_SSID`/`AP_DEFAULT_PASSWORD`, OR tap **Reset Password** remotely from the logged-in Android Dashboard while NodeMCU is online. |
+| Left a jumper on `D5`–`G` at boot | Ignored safely until released once — press/short momentarily after boot to trigger `2s`/`5s`/`10s` holds. |
 | `Permission denied: '/dev/ttyUSB0'` | Run `sudo usermod -aG dialout $USER` and re-login, or prefix upload/monitor with `sudo`. |
 | Stuck on `[WIFI] Connecting to ...` | Confirm 2.4 GHz band and verify exact SSID characters including hidden/trailing spaces (`nmcli -t -f ACTIVE,SSID dev wifi`). |
 | Stuck on `[NTP] Waiting for clock sync...` | BearSSL requires valid UTC time to verify X.509 certificates. Ensure router allows outbound UDP port `123` (NTP). |

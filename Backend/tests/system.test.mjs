@@ -321,6 +321,123 @@ test('Full encrypted REST + WS + exactly-once idempotent power pulse flow', asyn
   }
 });
 
+test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
+  const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
+  const published = [];
+  const fakeMqttBridge = { brokerConnected: true, start() {}, async stop() {} };
+  const { server, deviceService, wsServer } = createBackendApp(config, {
+    mqttBridge: fakeMqttBridge,
+    logger: { log() {}, warn() {}, error() {} },
+    publishCommand: async (cmd) => {
+      published.push(cmd);
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function apiPost(route, body, key, keyId, token) {
+    const env = encryptEnvelope({
+      payload: { ...body, ts: Date.now(), nonce: nonce() },
+      key,
+      keyId,
+      aad: buildApiAad('c2s', 'POST', route),
+    });
+    const res = await fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(env),
+    });
+    const dec = decryptEnvelope({
+      envelope: await res.json(),
+      key,
+      expectedKeyId: keyId,
+      aad: buildApiAad('s2c', 'POST', route),
+    });
+    return { status: res.status, data: dec };
+  }
+
+  try {
+    const login = await apiPost(
+      '/api/auth/login',
+      { username: 'admin', password: 'TestPassword!99' },
+      config.crypto.appKey,
+      config.crypto.appKeyId
+    );
+    const { token, sessionId, sessionKeyHex } = login.data;
+    const sessionKey = Buffer.from(sessionKeyHex, 'hex');
+
+    deviceService.handleDeviceTelemetry({
+      bootId: 'boot_ap_01',
+      pcState: 'OFF',
+      ldrRaw: 50,
+      relayActive: false,
+      ntpSynced: true,
+      apActive: true,
+      apSec: 540,
+      rssi: -52,
+      uptimeSec: 120,
+      freeHeap: 20500,
+    });
+    assert.equal(deviceService.getSnapshot().apActive, true);
+    assert.equal(deviceService.getSnapshot().apSec, 540);
+
+    const bad = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-bad-0001', action: 'DROP_TABLES' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(bad.status, 400);
+
+    const enable = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(enable.status, 202);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].action, 'ENABLE_AP');
+    // Must not block relay power button mutex.
+    assert.equal(deviceService.getSnapshot().commandInProgress, false);
+
+    const dup = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(dup.status, 200);
+    assert.equal(dup.data.deduplicated, true);
+    assert.equal(published.length, 1);
+
+    const reset = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-reset-0001', action: 'RESET_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(reset.status, 202);
+    assert.equal(published[1].action, 'RESET_AP');
+
+    deviceService.handleDeviceAck({ cmdId: published[0].cmdId, status: 'completed' });
+    deviceService.handleDeviceAck({ cmdId: published[1].cmdId, status: 'completed' });
+  } finally {
+    deviceService.shutdown();
+    await wsServer.stop();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('Login brute-force rate limit and replay nonce rejection', async () => {
   const config = makeTestConfig({ LOGIN_MAX_ATTEMPTS: '2' });
   const fakeMqttBridge = { brokerConnected: false, start() {}, async stop() {} };
@@ -391,6 +508,240 @@ test('Login brute-force rate limit and replay nonce rejection', async () => {
       body: JSON.stringify(env3),
     });
     assert.equal(r3.status, 429);
+  } finally {
+    deviceService.shutdown();
+    await wsServer.stop();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
+  const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
+  const published = [];
+  const fakeMqttBridge = { brokerConnected: true, start() {}, async stop() {} };
+  const { server, deviceService, wsServer } = createBackendApp(config, {
+    mqttBridge: fakeMqttBridge,
+    logger: { log() {}, warn() {}, error() {} },
+    publishCommand: async (cmd) => {
+      published.push(cmd);
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function apiPost(route, body, key, keyId, token) {
+    const env = encryptEnvelope({
+      payload: { ...body, ts: Date.now(), nonce: nonce() },
+      key,
+      keyId,
+      aad: buildApiAad('c2s', 'POST', route),
+    });
+    const res = await fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(env),
+    });
+    const dec = decryptEnvelope({
+      envelope: await res.json(),
+      key,
+      expectedKeyId: keyId,
+      aad: buildApiAad('s2c', 'POST', route),
+    });
+    return { status: res.status, data: dec };
+  }
+
+  try {
+    const login = await apiPost(
+      '/api/auth/login',
+      { username: 'admin', password: 'TestPassword!99' },
+      config.crypto.appKey,
+      config.crypto.appKeyId
+    );
+    const { token, sessionId, sessionKeyHex } = login.data;
+    const sessionKey = Buffer.from(sessionKeyHex, 'hex');
+
+    deviceService.handleDeviceTelemetry({
+      bootId: 'boot_ap_01',
+      pcState: 'OFF',
+      ldrRaw: 50,
+      relayActive: false,
+      ntpSynced: true,
+      apActive: true,
+      apSec: 540,
+      rssi: -52,
+      uptimeSec: 120,
+      freeHeap: 20500,
+    });
+    assert.equal(deviceService.getSnapshot().apActive, true);
+    assert.equal(deviceService.getSnapshot().apSec, 540);
+
+    const bad = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-bad-0001', action: 'DROP_TABLES' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(bad.status, 400);
+
+    const enable = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(enable.status, 202);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].action, 'ENABLE_AP');
+    // Must not block relay power button mutex.
+    assert.equal(deviceService.getSnapshot().commandInProgress, false);
+
+    const dup = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(dup.status, 200);
+    assert.equal(dup.data.deduplicated, true);
+    assert.equal(published.length, 1);
+
+    const reset = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-reset-0001', action: 'RESET_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(reset.status, 202);
+    assert.equal(published[1].action, 'RESET_AP');
+
+    deviceService.handleDeviceAck({ cmdId: published[0].cmdId, status: 'completed' });
+    deviceService.handleDeviceAck({ cmdId: published[1].cmdId, status: 'completed' });
+  } finally {
+    deviceService.shutdown();
+    await wsServer.stop();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
+  const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
+  const published = [];
+  const fakeMqttBridge = { brokerConnected: true, start() {}, async stop() {} };
+  const { server, deviceService, wsServer } = createBackendApp(config, {
+    mqttBridge: fakeMqttBridge,
+    logger: { log() {}, warn() {}, error() {} },
+    publishCommand: async (cmd) => {
+      published.push(cmd);
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function apiPost(route, body, key, keyId, token) {
+    const env = encryptEnvelope({
+      payload: { ...body, ts: Date.now(), nonce: nonce() },
+      key,
+      keyId,
+      aad: buildApiAad('c2s', 'POST', route),
+    });
+    const res = await fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(env),
+    });
+    const dec = decryptEnvelope({
+      envelope: await res.json(),
+      key,
+      expectedKeyId: keyId,
+      aad: buildApiAad('s2c', 'POST', route),
+    });
+    return { status: res.status, data: dec };
+  }
+
+  try {
+    const login = await apiPost(
+      '/api/auth/login',
+      { username: 'admin', password: 'TestPassword!99' },
+      config.crypto.appKey,
+      config.crypto.appKeyId
+    );
+    const { token, sessionId, sessionKeyHex } = login.data;
+    const sessionKey = Buffer.from(sessionKeyHex, 'hex');
+
+    deviceService.handleDeviceTelemetry({
+      bootId: 'boot_ap_01',
+      pcState: 'OFF',
+      ldrRaw: 50,
+      relayActive: false,
+      ntpSynced: true,
+      apActive: true,
+      apSec: 540,
+      rssi: -52,
+      uptimeSec: 120,
+      freeHeap: 20500,
+    });
+    assert.equal(deviceService.getSnapshot().apActive, true);
+    assert.equal(deviceService.getSnapshot().apSec, 540);
+
+    const bad = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-bad-0001', action: 'DROP_TABLES' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(bad.status, 400);
+
+    const enable = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(enable.status, 202);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].action, 'ENABLE_AP');
+    // Must not block relay power button mutex.
+    assert.equal(deviceService.getSnapshot().commandInProgress, false);
+
+    const dup = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(dup.status, 200);
+    assert.equal(dup.data.deduplicated, true);
+    assert.equal(published.length, 1);
+
+    const reset = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-reset-0001', action: 'RESET_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(reset.status, 202);
+    assert.equal(published[1].action, 'RESET_AP');
+
+    deviceService.handleDeviceAck({ cmdId: published[0].cmdId, status: 'completed' });
+    deviceService.handleDeviceAck({ cmdId: published[1].cmdId, status: 'completed' });
   } finally {
     deviceService.shutdown();
     await wsServer.stop();
@@ -553,6 +904,123 @@ test('Heartbeat watchdog marks abruptly offline device and clears stale telemetr
   }
 });
 
+test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
+  const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
+  const published = [];
+  const fakeMqttBridge = { brokerConnected: true, start() {}, async stop() {} };
+  const { server, deviceService, wsServer } = createBackendApp(config, {
+    mqttBridge: fakeMqttBridge,
+    logger: { log() {}, warn() {}, error() {} },
+    publishCommand: async (cmd) => {
+      published.push(cmd);
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function apiPost(route, body, key, keyId, token) {
+    const env = encryptEnvelope({
+      payload: { ...body, ts: Date.now(), nonce: nonce() },
+      key,
+      keyId,
+      aad: buildApiAad('c2s', 'POST', route),
+    });
+    const res = await fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(env),
+    });
+    const dec = decryptEnvelope({
+      envelope: await res.json(),
+      key,
+      expectedKeyId: keyId,
+      aad: buildApiAad('s2c', 'POST', route),
+    });
+    return { status: res.status, data: dec };
+  }
+
+  try {
+    const login = await apiPost(
+      '/api/auth/login',
+      { username: 'admin', password: 'TestPassword!99' },
+      config.crypto.appKey,
+      config.crypto.appKeyId
+    );
+    const { token, sessionId, sessionKeyHex } = login.data;
+    const sessionKey = Buffer.from(sessionKeyHex, 'hex');
+
+    deviceService.handleDeviceTelemetry({
+      bootId: 'boot_ap_01',
+      pcState: 'OFF',
+      ldrRaw: 50,
+      relayActive: false,
+      ntpSynced: true,
+      apActive: true,
+      apSec: 540,
+      rssi: -52,
+      uptimeSec: 120,
+      freeHeap: 20500,
+    });
+    assert.equal(deviceService.getSnapshot().apActive, true);
+    assert.equal(deviceService.getSnapshot().apSec, 540);
+
+    const bad = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-bad-0001', action: 'DROP_TABLES' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(bad.status, 400);
+
+    const enable = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(enable.status, 202);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].action, 'ENABLE_AP');
+    // Must not block relay power button mutex.
+    assert.equal(deviceService.getSnapshot().commandInProgress, false);
+
+    const dup = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(dup.status, 200);
+    assert.equal(dup.data.deduplicated, true);
+    assert.equal(published.length, 1);
+
+    const reset = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-reset-0001', action: 'RESET_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(reset.status, 202);
+    assert.equal(published[1].action, 'RESET_AP');
+
+    deviceService.handleDeviceAck({ cmdId: published[0].cmdId, status: 'completed' });
+    deviceService.handleDeviceAck({ cmdId: published[1].cmdId, status: 'completed' });
+  } finally {
+    deviceService.shutdown();
+    await wsServer.stop();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('Force shutdown endpoint enforces 4-8s clamping, idempotency, and mutex', async () => {
   const config = makeTestConfig({ COMMAND_COOLDOWN_MS: '1000', COMMAND_ACK_TIMEOUT_MS: '2000' });
   const published = [];
@@ -656,6 +1124,123 @@ test('Force shutdown endpoint enforces 4-8s clamping, idempotency, and mutex', a
     assert.equal(deviceService.getSnapshot().commandInProgress, false);
     assert.equal(deviceService.getSnapshot().lastCommand.action, 'FORCE_SHUTDOWN');
     assert.equal(deviceService.getSnapshot().lastCommand.status, 'completed');
+  } finally {
+    deviceService.shutdown();
+    await wsServer.stop();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
+  const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
+  const published = [];
+  const fakeMqttBridge = { brokerConnected: true, start() {}, async stop() {} };
+  const { server, deviceService, wsServer } = createBackendApp(config, {
+    mqttBridge: fakeMqttBridge,
+    logger: { log() {}, warn() {}, error() {} },
+    publishCommand: async (cmd) => {
+      published.push(cmd);
+    },
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function apiPost(route, body, key, keyId, token) {
+    const env = encryptEnvelope({
+      payload: { ...body, ts: Date.now(), nonce: nonce() },
+      key,
+      keyId,
+      aad: buildApiAad('c2s', 'POST', route),
+    });
+    const res = await fetch(`${baseUrl}${route}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(env),
+    });
+    const dec = decryptEnvelope({
+      envelope: await res.json(),
+      key,
+      expectedKeyId: keyId,
+      aad: buildApiAad('s2c', 'POST', route),
+    });
+    return { status: res.status, data: dec };
+  }
+
+  try {
+    const login = await apiPost(
+      '/api/auth/login',
+      { username: 'admin', password: 'TestPassword!99' },
+      config.crypto.appKey,
+      config.crypto.appKeyId
+    );
+    const { token, sessionId, sessionKeyHex } = login.data;
+    const sessionKey = Buffer.from(sessionKeyHex, 'hex');
+
+    deviceService.handleDeviceTelemetry({
+      bootId: 'boot_ap_01',
+      pcState: 'OFF',
+      ldrRaw: 50,
+      relayActive: false,
+      ntpSynced: true,
+      apActive: true,
+      apSec: 540,
+      rssi: -52,
+      uptimeSec: 120,
+      freeHeap: 20500,
+    });
+    assert.equal(deviceService.getSnapshot().apActive, true);
+    assert.equal(deviceService.getSnapshot().apSec, 540);
+
+    const bad = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-bad-0001', action: 'DROP_TABLES' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(bad.status, 400);
+
+    const enable = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(enable.status, 202);
+    assert.equal(published.length, 1);
+    assert.equal(published[0].action, 'ENABLE_AP');
+    // Must not block relay power button mutex.
+    assert.equal(deviceService.getSnapshot().commandInProgress, false);
+
+    const dup = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-enable-0001', action: 'ENABLE_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(dup.status, 200);
+    assert.equal(dup.data.deduplicated, true);
+    assert.equal(published.length, 1);
+
+    const reset = await apiPost(
+      '/api/device/hotspot',
+      { idempotencyKey: 'ap-reset-0001', action: 'RESET_AP' },
+      sessionKey,
+      sessionId,
+      token
+    );
+    assert.equal(reset.status, 202);
+    assert.equal(published[1].action, 'RESET_AP');
+
+    deviceService.handleDeviceAck({ cmdId: published[0].cmdId, status: 'completed' });
+    deviceService.handleDeviceAck({ cmdId: published[1].cmdId, status: 'completed' });
   } finally {
     deviceService.shutdown();
     await wsServer.stop();

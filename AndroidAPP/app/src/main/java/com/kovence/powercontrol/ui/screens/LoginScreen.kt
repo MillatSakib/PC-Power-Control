@@ -3,6 +3,7 @@ package com.kovence.powercontrol.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -62,6 +64,7 @@ import com.kovence.powercontrol.ui.theme.AccentRedTint
 import com.kovence.powercontrol.ui.theme.BorderStrong
 import com.kovence.powercontrol.ui.theme.BorderSubtle
 import com.kovence.powercontrol.ui.theme.CanvasBg
+import com.kovence.powercontrol.ui.theme.CanvasRecessed
 import com.kovence.powercontrol.ui.theme.SurfaceCard
 import com.kovence.powercontrol.ui.theme.SurfaceElevated
 import com.kovence.powercontrol.ui.theme.TextMuted
@@ -77,6 +80,7 @@ fun LoginScreen(
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0 = Sign In, 1 = Config Controller
 
     Box(
         modifier = modifier
@@ -88,13 +92,62 @@ fun LoginScreen(
             )
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        contentAlignment = if (selectedTab == 0) Alignment.Center else Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Segmented tab bar: Sign In | Config Controller
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CanvasRecessed,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("Sign In", "Config Controller").forEachIndexed { idx, label ->
+                        val selected = selectedTab == idx
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectedTab = idx },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) SurfaceElevated else Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, BorderStrong) else null
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) TextPrimary else TextMuted,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            if (selectedTab == 1) {
+                NodeMcuConfigScreen(
+                    uiState = null,
+                    isEmbedded = true
+                )
+                return@Column
+            }
             // Brand emblem with subtle ambient glow
             Box(contentAlignment = Alignment.Center) {
                 Box(

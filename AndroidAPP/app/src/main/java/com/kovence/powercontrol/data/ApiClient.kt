@@ -283,6 +283,38 @@ class ApiClient(
         }
     }
 
+    suspend fun triggerHotspotAction(
+        session: AuthSession,
+        idempotencyKey: String,
+        action: String
+    ): ApiResult<PowerTriggerResult> {
+        val path = "/api/device/hotspot"
+        val payload = JSONObject().apply {
+            put("idempotencyKey", idempotencyKey)
+            put("action", action)
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                ApiResult.Success(
+                    PowerTriggerResult(
+                        deduplicated = json.optBoolean("deduplicated", false),
+                        command = CommandRecord.fromJson(json.getJSONObject("command")),
+                        state = DeviceState.fromJson(json.getJSONObject("state"))
+                    )
+                )
+            }
+        }
+    }
+
     private suspend fun executeEncryptedPost(
         path: String,
         payload: JSONObject,

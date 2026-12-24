@@ -23,6 +23,10 @@ flowchart LR
 - **Always-Confirm When PC is ON**: Even if `Confirm before press` is toggled OFF, tapping Power Pulse while `PC is ON` always opens a warning dialog with a color-matched amber **`Pulse Anyway`** button and quiet `Cancel`.
 - **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force Shutdown`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and shows a completion **Toast**.
 - **Clean, Zero-Jank UI**: Minimal login screen (no exposed URL/crypto details), decluttered dashboard (no badge/footer jargon), `Syncing...` initial loading state (no false `NodeMCU Offline` flash), 12-hour **AM/PM** timestamps, and draw-phase `PulsingDot` / `ForceShutdownRing` animations (`0` idle recompositions/sec).
+- **Wi-Fi & Hotspot Provisioning (`LittleFS` + SoftAP)**:
+  - **Smart Auto-AP + On-Demand Hotspot** (`192.168.4.1`, WPA2-PSK, `max_connection=1`): turns ON automatically if router Wi-Fi drops (`> 15s`), on demand for `10 min` from the Dashboard, or by holding **`FLASH` (`D3`)** / external **`D5–G`** push switch for `2s`.
+  - **In-App Configuration (`Config NodeMCU`)**: accessible both from a tab on the **Sign In** screen (logged out) and from the **Dashboard** header (logged in). Scan 2.4 GHz networks, change router Wi-Fi (preserves exact spaces), or update Hotspot SSID & password (`8–63` chars) authenticated via `X-Setup-Key`.
+  - **Triple Reset Recovery**: Hold built-in **`FLASH` (`D3`/`GPIO0`)** or optional external push switch/jumper **`D5` (`GPIO14`) ↔ `G`** (`2s` = enable AP `10 min`, `5s` = reset Hotspot SSID/password, `10s` = full Wi-Fi + Hotspot reset), OR trigger **Remote Reset Password** from the logged-in Dashboard (`RESET_AP` over MQTTS QoS 2).
 - **Double-Layer Encryption**:
   - **Transport**: HTTPS/WSS (`443` via Nginx + Let's Encrypt) for Android; **MQTTS (TLS 1.2/1.3 on `8883`)** with ECDSA P-256 CA verification for NodeMCU & Backend (plaintext `1883` disabled).
   - **Application**: Mandatory **AES-256-GCM** envelope bound to topic/method/path AAD, timestamps, nonces, and per-session 256-bit keys.
@@ -34,9 +38,9 @@ flowchart LR
 
 ![PC Power Control Real Android App UI Showcase](docs/app-ui-showcase.png)
 
-| Clean Login | Offline Fail-Safe (3s Watchdog) |
-|---|---|
-| <img src="docs/screenshots/login-clean.png" width="230" alt="Clean Login Screen" /> | <img src="docs/screenshots/dashboard-offline.png" width="230" alt="Offline Fail-Safe State" /> |
+| Sign In (with Config Tab) | Config NodeMCU (Logged Out) | Offline Fail-Safe (3s Watchdog) |
+|---|---|---|
+| <img src="docs/screenshots/login-clean.png" width="210" alt="Sign In Screen with Config NodeMCU Tab" /> | <img src="docs/screenshots/config-nodemcu.png" width="210" alt="Config NodeMCU Provisioning Screen" /> | <img src="docs/screenshots/dashboard-offline.png" width="210" alt="Offline Fail-Safe State" /> |
 
 All individual captures live in [`docs/screenshots/`](docs/screenshots/).
 
@@ -47,9 +51,9 @@ All individual captures live in [`docs/screenshots/`](docs/screenshots/).
 Full `HW-625` pin table, **`10 kΩ`** LDR divider notes, relay polarity (`active-LOW` vs `active-HIGH`), and multimeter checks are in [`NodeMCU/README.md`](NodeMCU/README.md#hardware-wiring).
 
 ## Project Layout
-- [`NodeMCU/`](NodeMCU/README.md) — ESP8266 firmware (`160 MHz`, BearSSL MQTTS + AES-256-GCM, `POWER_PULSE` + `FORCE_SHUTDOWN`, `1 min OFF / 5s ON` LED heartbeat, LDR hysteresis).
-- [`Backend/`](Backend/README.md) — Node.js Express + `ws` + `mqtt` backend, Mosquitto config, cert generator, Dockerfile & Docker Compose (`127.0.0.1:3100:3100`, persistent `./data` volume).
-- [`AndroidAPP/`](AndroidAPP/README.md) — Native Kotlin + Jetpack Compose app (`com.kovence.powercontrol`, custom icon, Keystore JWT persistence, hold-to-fill force shutdown ring).
+- [`NodeMCU/`](NodeMCU/README.md) — ESP8266 firmware (`160 MHz`, BearSSL MQTTS + AES-256-GCM, `POWER_PULSE` + `FORCE_SHUTDOWN`, `LittleFS` Wi-Fi/Hotspot provisioning + `D3`/`D5` hardware reset, `1 min OFF / 5s ON` LED heartbeat, LDR hysteresis).
+- [`Backend/`](Backend/README.md) — Node.js Express + `ws` + `mqtt` backend (`127.0.0.1:3100:3100`, remote `ENABLE_AP`/`RESET_AP`/`DISABLE_AP` endpoint, persistent `./data` volume).
+- [`AndroidAPP/`](AndroidAPP/README.md) — Native Kotlin + Jetpack Compose app (`com.kovence.powercontrol`, `Config NodeMCU` tab/screen with Wi-Fi network binding, Keystore JWT persistence, hold-to-fill force shutdown ring).
 
 ---
 
@@ -152,7 +156,8 @@ openssl s_client -connect mqtt.<your-domain>:8883 -CAfile Backend/mosquitto/cert
   - `APP_PAYLOAD_KEY_HEX=<matching VPS Backend/.env>`
   - Build: `cd AndroidAPP && ./gradlew testDebugUnitTest assembleDebug`
 - **NodeMCU (`NodeMCU/pc_power_control/secrets.h`, gitignored)**:
-  - `WIFI_SSID` / `WIFI_PASSWORD` (2.4 GHz; match exact spaces)
+  - `WIFI_SSID` / `WIFI_PASSWORD` (2.4 GHz; match exact spaces — factory default, editable later from app hotspot!)
+  - `AP_DEFAULT_SSID` / `AP_DEFAULT_PASSWORD` (WPA2 min `8` chars — used for initial hotspot & hardware/remote resets)
   - `MQTT_HOST "mqtt.<your-domain>"`, `MQTT_PORT 8883`
   - `MQTT_USERNAME "nodemcu-pc-01"`, `MQTT_PASSWORD "<DEVICE_MQTT_PASSWORD>"`
   - `MQTT_APP_KEY_HEX "<matching VPS Backend/.env>"`

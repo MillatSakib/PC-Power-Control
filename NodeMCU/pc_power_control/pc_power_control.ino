@@ -8,6 +8,7 @@
 #include "secrets.h"
 #include "crypto_envelope.h"
 #include "replay_guard.h"
+#include "wifi_config_portal.h"
 
 // =============================================================================
 // Global MQTT Client (TLS optional; AES-256-GCM payload encryption ALWAYS ON)
@@ -33,6 +34,7 @@ char g_willEnvelope[320];
 char g_bootId[20];
 CryptoEnvelope::AesGcmCodec g_codec;
 ReplayGuard g_replayGuard;
+WifiConfigPortal g_portal;
 
 // Static scratch buffers (keeps ESP8266 4 KB continuation stack virtually empty).
 char g_txPlain[300];
@@ -88,13 +90,26 @@ uint32_t g_lastLdrSample = 0;
 uint32_t g_lastTelemetrySent = 0;
 uint32_t g_lastNtpLog = 0;
 
-// Periodic onboard LED heartbeat state (OFF 60s -> ON 5s -> repeat)
+// Rollover-safe 64-bit uptime accumulator (handles 49.7-day uint32_t millis() wrap cleanly).
+uint32_t g_lastUptimeMillis = 0;
+uint64_t g_totalUptimeMs = 0;
+
+// Periodic onboard LED heartbeat state (OFF 60s -> ON 5s -> repeat) + non-blocking blink feedback
 bool g_statusLedOn = false;
 uint32_t g_nextStatusLedToggle = 0;
+uint8_t g_blinkTogglesRemaining = 0;
+uint16_t g_blinkIntervalMs = 80;
+uint32_t g_nextBlinkAt = 0;
 
 // Wrap-safe millis comparison helper (safe across 49.7-day rollover).
 static inline bool timeReached(uint32_t now, uint32_t target) {
   return static_cast<int32_t>(now - target) >= 0;
+}
+
+static inline uint64_t getUptimeSec(uint32_t now) {
+  g_totalUptimeMs += static_cast<uint32_t>(now - g_lastUptimeMillis);
+  g_lastUptimeMillis = now;
+  return g_totalUptimeMs / 1000ULL;
 }
 
 static inline void writeRelayOutput(bool active) {
@@ -108,8 +123,28 @@ static inline void setStatusLed(bool on) {
   digitalWrite(STATUS_LED_PIN, on ? LOW : HIGH);  // Built-in LED on NodeMCU is active-LOW
 }
 
+static void queueLedBlink(uint8_t count, uint16_t ms) {
+  if (!USE_STATUS_LED || count == 0) return;
+  g_blinkTogglesRemaining = static_cast<uint8_t>(count * 2);
+  g_blinkIntervalMs = ms;
+  g_nextBlinkAt = millis();
+}
+
 static void updateStatusLedHeartbeat(uint32_t now) {
   if (!USE_STATUS_LED) return;
+
+  if (g_blinkTogglesRemaining > 0) {
+    if (!timeReached(now, g_nextBlinkAt)) return;
+    g_blinkTogglesRemaining--;
+    setStatusLed(!g_statusLedOn);
+    g_nextBlinkAt = now + g_blinkIntervalMs;
+    if (g_blinkTogglesRemaining == 0) {
+      setStatusLed(false);
+      g_nextStatusLedToggle = now + STATUS_LED_OFF_INTERVAL_MS;
+    }
+    return;
+  }
+
   if (!timeReached(now, g_nextStatusLedToggle)) return;
 
   if (g_statusLedOn) {
@@ -222,8 +257,10 @@ static void publishTelemetry() {
   doc["ldrOffThreshold"] = LDR_OFF_THRESHOLD;
   doc["relayActive"] = g_relayActive;
   doc["ntpSynced"] = isNtpSynced();
+  doc["apActive"] = g_portal.isApActive();
+  doc["apSec"] = g_portal.apRemainingSec(millis());
   doc["rssi"] = WiFi.RSSI();
-  doc["uptimeSec"] = millis() / 1000UL;
+  doc["uptimeSec"] = getUptimeSec(millis());
   doc["freeHeap"] = ESP.getFreeHeap();
   doc["ts"] = static_cast<int64_t>(time(nullptr));
 
@@ -349,10 +386,14 @@ static void handleDecryptedCommand(const char* plainJson) {
   int64_t ttlSec = doc["ttlSec"].is<int64_t>() ? doc["ttlSec"].as<int64_t>() : DEFAULT_CMD_TTL_SEC;
   const bool isPowerPulse = (strcmp(action, "POWER_PULSE") == 0);
   const bool isForceShutdown = (strcmp(action, "FORCE_SHUTDOWN") == 0);
+  const bool isEnableAp = (strcmp(action, "ENABLE_AP") == 0);
+  const bool isResetAp = (strcmp(action, "RESET_AP") == 0);
+  const bool isDisableAp = (strcmp(action, "DISABLE_AP") == 0);
+  const bool isApAction = (isEnableAp || isResetAp || isDisableAp);
   uint32_t requestedMs = doc["durationMs"] |
       (isForceShutdown ? FORCE_SHUTDOWN_DEFAULT_MS : RELAY_DEFAULT_PULSE_MS);
 
-  if (!isPowerPulse && !isForceShutdown) {
+  if (!isPowerPulse && !isForceShutdown && !isApAction) {
     if (strlen(cmdId) > 0) publishAck(cmdId, "rejected", "Unsupported action.");
     return;
   }
@@ -393,6 +434,31 @@ static void handleDecryptedCommand(const char* plainJson) {
   }
 
   uint32_t now = millis();
+
+  // Remote hotspot management commands (never touch the relay or cooldown!).
+  if (isApAction) {
+    g_replayGuard.record(cmdId, sessionId, seq);
+    if (isEnableAp) {
+      g_portal.enableAp(now, true);
+      queueLedBlink(2, 90);
+      publishAck(cmdId, "completed", "Hotspot enabled for 10 min.");
+    } else if (isResetAp) {
+      g_portal.resetApCredentials(now, true);
+      queueLedBlink(5, 75);
+      publishAck(cmdId, "completed", "Hotspot credentials reset to factory default.");
+    } else {
+      if (AP_ALWAYS_ON) {
+        publishAck(cmdId, "rejected", "Hotspot is configured as always-on.");
+      } else {
+        g_portal.disableAp();
+        publishAck(cmdId, "completed", "Hotspot turned off.");
+      }
+    }
+    g_telemetryDirty = true;
+    g_stateChangeTelemetry = true;
+    return;
+  }
+
   if (g_relayActive) {
     publishAck(cmdId, "busy", "Relay pulse already active.");
     return;
@@ -518,11 +584,30 @@ static void ensureWifi(uint32_t now) {
   }
 
   if (timeReached(now, g_lastWifiAttempt + WIFI_RECONNECT_INTERVAL_MS)) {
+    const NetConfig& netCfg = g_portal.config();
+    if (strlen(netCfg.staSsid) == 0) return;
     g_lastWifiAttempt = now;
     g_wifiConnecting = true;
-    Serial.printf("[WIFI] Connecting to %s...\n", WIFI_SSID);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    Serial.printf("[WIFI] Connecting to %s...\n", netCfg.staSsid);
+    WiFi.begin(netCfg.staSsid, netCfg.staPass);
   }
+}
+
+static void onStaConfigChanged() {
+  Serial.printf("[WIFI] Reconnecting with updated SSID=\"%s\"\n", g_portal.config().staSsid);
+  g_ntpConfigured = false;
+  g_wifiConnecting = false;
+  WiFi.disconnect(false);
+  g_lastWifiAttempt = millis() - WIFI_RECONNECT_INTERVAL_MS;
+}
+
+static bool isMqttConnectedCb() {
+  return g_mqtt.connected();
+}
+
+static void markTelemetryDirtyCb() {
+  g_telemetryDirty = true;
+  g_stateChangeTelemetry = true;
 }
 
 static void ensureMqtt(uint32_t now) {
@@ -591,10 +676,10 @@ void setup() {
                 USE_MQTT_TLS ? "ON(MQTTS)" : "OFF",
                 RELAY_PIN, RELAY_ACTIVE_HIGH ? 1 : 0);
 
-  WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
   WiFi.hostname(MQTT_CLIENT_ID);
+  g_portal.begin(isMqttConnectedCb, onStaConfigChanged, markTelemetryDirtyCb, queueLedBlink);
 
   g_mqtt.setServer(MQTT_HOST, MQTT_PORT);
   g_mqtt.setClientId(MQTT_CLIENT_ID);
@@ -619,13 +704,15 @@ void setup() {
 #endif
 #endif
 
-  g_lastLdrSample = millis() - LDR_SAMPLE_INTERVAL_MS;
-  g_lastWifiAttempt = millis() - WIFI_RECONNECT_INTERVAL_MS;
-  g_lastMqttAttempt = millis() - MQTT_RECONNECT_INTERVAL_MS;
+  g_lastUptimeMillis = millis();
+  g_lastLdrSample = g_lastUptimeMillis - LDR_SAMPLE_INTERVAL_MS;
+  g_lastWifiAttempt = g_lastUptimeMillis - WIFI_RECONNECT_INTERVAL_MS;
+  g_lastMqttAttempt = g_lastUptimeMillis - MQTT_RECONNECT_INTERVAL_MS;
 }
 
 void loop() {
   uint32_t now = millis();
+  getUptimeSec(now);
 
   // Always enforce relay pulse shutoff first, regardless of network state.
   updateRelayStateMachine(now);
@@ -635,6 +722,7 @@ void loop() {
 
   // Maintain Wi-Fi & MQTT connections non-blockingly.
   ensureWifi(now);
+  g_portal.loop(now);
   ensureMqtt(now);
   g_mqtt.loop();
 

@@ -21,6 +21,8 @@ export class DeviceService extends EventEmitter {
       ldrOffThreshold: config.ldrDefaults.offThreshold,
       relayActive: false,
       ntpSynced: false,
+      apActive: false,
+      apSec: 0,
       rssi: null,
       uptimeSec: null,
       freeHeap: null,
@@ -91,6 +93,7 @@ export class DeviceService extends EventEmitter {
       this.state.uptimeSec !== null ||
       this.state.freeHeap !== null ||
       this.state.ntpSynced ||
+      this.state.apActive ||
       this.state.relayActive;
 
     this.state.online = false;
@@ -99,6 +102,8 @@ export class DeviceService extends EventEmitter {
     this.state.ldrRaw = null;
     this.state.relayActive = false;
     this.state.ntpSynced = false;
+    this.state.apActive = false;
+    this.state.apSec = 0;
     this.state.rssi = null;
     this.state.uptimeSec = null;
     this.state.freeHeap = null;
@@ -106,7 +111,7 @@ export class DeviceService extends EventEmitter {
     if (this.state.activeCommandId) {
       const msg =
         reason === 'heartbeat_timeout'
-          ? 'NodeMCU went offline (no heartbeat).'
+          ? 'Controller went offline (no heartbeat).'
           : 'Device went offline during command.';
       this._finalizeCommand(this.state.activeCommandId, 'failed', msg);
     }
@@ -193,6 +198,12 @@ export class DeviceService extends EventEmitter {
     if (typeof payload?.ntpSynced === 'boolean') {
       this.state.ntpSynced = payload.ntpSynced;
     }
+    if (typeof payload?.apActive === 'boolean') {
+      this.state.apActive = payload.apActive;
+    }
+    if (Number.isFinite(payload?.apSec)) {
+      this.state.apSec = Math.max(0, Math.floor(payload.apSec));
+    }
     if (Number.isFinite(payload?.rssi)) {
       this.state.rssi = Math.round(payload.rssi);
     }
@@ -229,7 +240,9 @@ export class DeviceService extends EventEmitter {
     if (TERMINAL_STATES.has(ackStatus)) {
       this.state.lastSeenAt = now;
       this.state.online = true;
-      this.state.relayActive = false;
+      if (record.action === 'POWER_PULSE' || record.action === 'FORCE_SHUTDOWN') {
+        this.state.relayActive = false;
+      }
       this._finalizeCommand(commandId, ackStatus, message || record.error);
       this._emitState();
     }
@@ -346,7 +359,7 @@ export class DeviceService extends EventEmitter {
         ok: false,
         status: 503,
         code: 'DEVICE_OFFLINE',
-        message: 'NodeMCU is currently offline. Power button is disabled.',
+        message: 'Controller is currently offline. Power button is disabled.',
       };
     }
 
@@ -355,7 +368,7 @@ export class DeviceService extends EventEmitter {
         ok: false,
         status: 503,
         code: 'DEVICE_INITIALIZING',
-        message: 'NodeMCU has not completed session handshake yet. Wait a moment.',
+        message: 'Controller has not completed session handshake yet. Wait a moment.',
       };
     }
 
@@ -435,7 +448,7 @@ export class DeviceService extends EventEmitter {
         ? clampedDurationMs + this.config.relay.ackTimeoutMs
         : this.config.relay.ackTimeoutMs;
     const ackTimer = setTimeout(() => {
-      this._finalizeCommand(cmdId, 'timeout', 'Timed out waiting for NodeMCU confirmation.');
+      this._finalizeCommand(cmdId, 'timeout', 'Timed out waiting for Controller confirmation.');
       if (this._isHeartbeatStale()) {
         this._markOffline('heartbeat_timeout');
       } else {
@@ -468,6 +481,135 @@ export class DeviceService extends EventEmitter {
         status: 502,
         code: 'MQTT_PUBLISH_FAILED',
         message: 'Failed to deliver command to MQTT broker.',
+      };
+    }
+  }
+
+  /**
+   * Sends a remote hotspot management command (ENABLE_AP / RESET_AP / DISABLE_AP)
+   * without touching the relay mutex or cooldown timer.
+   */
+  async triggerHotspotAction({ username, idempotencyKey, action, publishCommand }) {
+    const now = Date.now();
+    const allowed = new Set(['ENABLE_AP', 'RESET_AP', 'DISABLE_AP']);
+    if (!allowed.has(action)) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_ACTION',
+        message: 'Action must be ENABLE_AP, RESET_AP, or DISABLE_AP.',
+      };
+    }
+
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8 || idempotencyKey.length > 96) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_IDEMPOTENCY_KEY',
+        message: 'A unique idempotencyKey (8-96 chars) is required.',
+      };
+    }
+
+    const existingId = this.commandIdByIdempotencyKey.get(idempotencyKey);
+    if (existingId) {
+      const existing = this.commandsById.get(existingId);
+      if (existing) {
+        return { ok: true, deduplicated: true, command: { ...existing } };
+      }
+    }
+
+    if (this._isHeartbeatStale(now)) {
+      this._markOffline('heartbeat_timeout');
+    }
+
+    if (!this.state.online) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'DEVICE_OFFLINE',
+        message: 'Controller is currently offline.',
+      };
+    }
+
+    if (!this.state.bootId) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'DEVICE_INITIALIZING',
+        message: 'Controller has not completed session handshake yet.',
+      };
+    }
+
+    const cmdId = `c_${crypto.randomBytes(12).toString('hex')}`;
+    this.commandSeq += 1;
+
+    const record = {
+      cmdId,
+      idempotencyKey,
+      action,
+      durationMs: 0,
+      triggeredBy: username,
+      status: 'publishing',
+      createdAt: now,
+      startedAt: null,
+      ackAt: null,
+      error: null,
+    };
+
+    const mqttCommand = {
+      cmdId,
+      action,
+      ts: Math.floor(now / 1000),
+      ttlSec: this.config.relay.commandTtlSec,
+      bootId: this.state.bootId,
+      sessionId: this.backendSessionId,
+      seq: this.commandSeq,
+    };
+
+    this.commandsById.set(cmdId, record);
+    this.commandIdByIdempotencyKey.set(idempotencyKey, cmdId);
+    this.commandHistory.unshift(record);
+    if (this.commandHistory.length > MAX_COMMAND_HISTORY) {
+      const removed = this.commandHistory.pop();
+      if (removed && removed.cmdId !== this.state.activeCommandId) {
+        this.commandsById.delete(removed.cmdId);
+      }
+    }
+    if (this.commandIdByIdempotencyKey.size > MAX_IDEMPOTENCY_CACHE) {
+      const oldestKey = this.commandIdByIdempotencyKey.keys().next().value;
+      if (oldestKey) this.commandIdByIdempotencyKey.delete(oldestKey);
+    }
+
+    this._emitCommand(record);
+    this._emitState();
+
+    const ackTimer = setTimeout(() => {
+      this._finalizeCommand(cmdId, 'timeout', 'Timed out waiting for Controller hotspot ACK.');
+      if (this._isHeartbeatStale()) {
+        this._markOffline('heartbeat_timeout');
+      } else {
+        this._emitState();
+      }
+    }, this.config.relay.ackTimeoutMs);
+    ackTimer.unref?.();
+    this.ackTimers.set(cmdId, ackTimer);
+
+    try {
+      await publishCommand(mqttCommand);
+      if (record.status === 'publishing') {
+        record.status = 'awaiting_device';
+        this._emitCommand(record);
+        this._emitState();
+      }
+      return { ok: true, deduplicated: false, command: { ...record } };
+    } catch (err) {
+      this._finalizeCommand(cmdId, 'failed', err?.message || 'MQTT publish failed.');
+      this._emitState();
+      return {
+        ok: false,
+        status: 502,
+        code: 'MQTT_PUBLISH_FAILED',
+        message: 'Failed to deliver hotspot command to MQTT broker.',
       };
     }
   }

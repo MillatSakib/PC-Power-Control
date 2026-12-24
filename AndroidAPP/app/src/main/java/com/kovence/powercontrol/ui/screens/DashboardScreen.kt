@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -127,6 +128,7 @@ fun DashboardScreen(
     onSelectForceShutdownDuration: (Int) -> Unit,
     onToggleSafetyConfirm: (Boolean) -> Unit,
     onRefresh: () -> Unit,
+    onOpenConfig: () -> Unit,
     onLogout: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
@@ -274,6 +276,11 @@ fun DashboardScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HeaderIconButton(
+                    icon = Icons.Rounded.Tune,
+                    contentDescription = "Config Controller",
+                    onClick = onOpenConfig
+                )
+                HeaderIconButton(
                     icon = Icons.Rounded.Refresh,
                     contentDescription = "Refresh status",
                     isLoading = uiState.isRefreshing,
@@ -364,8 +371,8 @@ fun DashboardScreen(
                             label = when {
                                 isInitialServerError -> "Server Unreachable"
                                 isAwaitingInitialData -> "Syncing..."
-                                state.online -> "NodeMCU Online"
-                                else -> "NodeMCU Offline"
+                                state.online -> "Controller Online"
+                                else -> "Controller Offline"
                             },
                             color = when {
                                 isInitialServerError -> AccentAmber
@@ -446,11 +453,11 @@ fun DashboardScreen(
                     } else if (!state.online) {
                         Spacer(modifier = Modifier.height(6.dp))
                         val reasonText = when (state.offlineReason) {
-                            "heartbeat_timeout" -> "No heartbeat received from NodeMCU"
+                            "heartbeat_timeout" -> "No heartbeat received from Controller"
                             "lwt" -> "Connection lost unexpectedly"
-                            "disconnected" -> "NodeMCU disconnected"
-                            "never_connected" -> "Waiting for NodeMCU to connect"
-                            else -> "NodeMCU is currently unreachable"
+                            "disconnected" -> "Controller disconnected"
+                            "never_connected" -> "Waiting for Controller to connect"
+                            else -> "Controller is currently unreachable"
                         }
                         Text(
                             text = reasonText,
@@ -725,7 +732,7 @@ fun DashboardScreen(
                         isInitialServerError -> "Waiting for server connection..."
                         isAwaitingInitialData -> "Syncing device status..."
                         uiState.connectionStatus != ConnectionStatus.LIVE -> "Disabled — server stream disconnected"
-                        !state.online -> "Disabled — NodeMCU is offline"
+                        !state.online -> "Disabled — Controller is offline"
                         state.bootId.isNullOrBlank() -> "Disabled — awaiting device handshake"
                         state.relayActive -> if (state.lastCommand?.action == "FORCE_SHUTDOWN") {
                             "Force shutdown active — holding switch"
@@ -1535,7 +1542,19 @@ private fun CommandRow(cmd: CommandRecord) {
     }
 
     val isForceShutdown = cmd.action == "FORCE_SHUTDOWN"
-    val durationLabel = if (isForceShutdown) "${cmd.durationMs / 1000}s" else "${cmd.durationMs} ms"
+    val isApAction = cmd.action == "ENABLE_AP" || cmd.action == "RESET_AP" || cmd.action == "DISABLE_AP"
+    val actionTitle = when (cmd.action) {
+        "FORCE_SHUTDOWN" -> "Force Shutdown"
+        "ENABLE_AP" -> "Hotspot Enabled"
+        "RESET_AP" -> "Hotspot Reset"
+        "DISABLE_AP" -> "Hotspot Off"
+        else -> "Power Pulse"
+    }
+    val durationLabel = when {
+        isForceShutdown -> "${cmd.durationMs / 1000}s"
+        isApAction -> "Wi-Fi"
+        else -> "${cmd.durationMs} ms"
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1545,7 +1564,7 @@ private fun CommandRow(cmd: CommandRecord) {
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (isForceShutdown) "Force Shutdown" else "Power Pulse",
+                    text = actionTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isForceShutdown) AccentRed else TextPrimary,
                     fontWeight = FontWeight.Medium
@@ -1603,14 +1622,28 @@ private fun formatClockTime(epochMs: Long): String {
     return CLOCK_FORMATTER.get()?.format(Date(epochMs)).orEmpty()
 }
 
-private fun formatUptime(seconds: Long): String {
-    val hours = seconds / 3600
-    val minutes = (seconds % 3600) / 60
-    val secs = seconds % 60
+// Uses 365-day years and 30-day months; caps months at 11 to avoid displaying "12mo".
+internal fun formatUptime(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val totalDays = safe / 86_400L
+    val hours = (safe % 86_400L) / 3_600L
+    val minutes = (safe % 3_600L) / 60L
+    val secs = safe % 60L
     return when {
-        hours >= 24 -> "${hours / 24}d ${hours % 24}h"
-        hours > 0 -> "${hours}h ${minutes}m"
-        minutes > 0 -> "${minutes}m ${secs}s"
+        totalDays >= 365L -> {
+            val years = totalDays / 365L
+            val remDays = totalDays % 365L
+            val months = (remDays / 30L).coerceAtMost(11L)
+            if (months > 0L) "${years}y ${months}mo" else "${years}y ${remDays}d"
+        }
+        totalDays >= 30L -> {
+            val months = (totalDays / 30L).coerceAtMost(11L)
+            val days = totalDays - months * 30L
+            "${months}mo ${days}d"
+        }
+        totalDays > 0L -> "${totalDays}d ${hours}h"
+        hours > 0L -> "${hours}h ${minutes}m"
+        minutes > 0L -> "${minutes}m ${secs}s"
         else -> "${secs}s"
     }
 }

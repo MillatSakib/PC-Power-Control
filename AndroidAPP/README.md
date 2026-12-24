@@ -10,9 +10,9 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
 |---|---|---|---|
 | <img src="../docs/screenshots/dashboard-online.png" width="185" alt="Online Dashboard" /> | <img src="../docs/screenshots/dashboard-force-shutdown.png" width="185" alt="Force Shutdown Mode" /> | <img src="../docs/screenshots/confirm-dialog-pc-on.png" width="185" alt="PC ON Safety Dialog" /> | <img src="../docs/screenshots/dashboard-telemetry.png" width="185" alt="Live Telemetry and History" /> |
 
-| Clean Login | Offline Fail-Safe |
-|---|---|
-| <img src="../docs/screenshots/login-clean.png" width="200" alt="Clean Login Screen" /> | <img src="../docs/screenshots/dashboard-offline.png" width="200" alt="Offline Fail-Safe State" /> |
+| Sign In (with Config Tab) | Config NodeMCU (Logged Out) | Config NodeMCU (Remote + Local) | Offline Fail-Safe |
+|---|---|---|---|
+| <img src="../docs/screenshots/login-clean.png" width="185" alt="Sign In Screen with Config NodeMCU Tab" /> | <img src="../docs/screenshots/config-nodemcu.png" width="185" alt="Config NodeMCU Provisioning Screen" /> | <img src="../docs/screenshots/config-nodemcu-remote.png" width="185" alt="Logged-in Config NodeMCU Remote Controls" /> | <img src="../docs/screenshots/dashboard-offline.png" width="185" alt="Offline Fail-Safe State" /> |
 
 ## Features
 - **Environment-driven Configuration**: Reads `API_BASE_URL`, `APP_PAYLOAD_KEY_HEX`, `APP_KEY_ID`, and `DEFAULT_DEVICE_ID` from OS env vars, `AndroidAPP/.env`, or `local.properties` into `BuildConfig` (never hardcoded in Kotlin).
@@ -25,7 +25,12 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
   - Shows **`Syncing...` / `Loading...`** on cold launch until the first real server snapshot arrives (never falsely flashes `NodeMCU Offline`).
   - Decluttered dashboard (no protocol badge/footer jargon), 12-hour **AM/PM** timestamps (`ThreadLocal<SimpleDateFormat>`), cached WebSocket session key, and draw-phase `PulsingDot` / `ForceShutdownRing` animations.
   - Live PC state (`ON`/`OFF`/`UNKNOWN`), LDR threshold track, 5-bar Wi-Fi signal tower (`Best`/`Good`/`Fair`/`Low`/`Poor`), uptime, `NTP` clock, `Free Heap` (`KB` + `% free`), and command audit history. Auto-disables and clears stale metrics when NodeMCU goes offline (`3s` watchdog).
-- **Release TLS Enforcement**: Release builds disallow cleartext HTTP/WS (`cleartextTrafficPermitted="false"`).
+- **NodeMCU Wi-Fi & Hotspot Configuration (`Config NodeMCU`)**:
+  - Accessible both as a **`Sign In | Config NodeMCU`** tab when **logged out** and via the **Tune/Settings icon** in the **Dashboard** header when **logged in**.
+  - Binds HTTP requests directly to the phone's Wi-Fi `Network` via `ConnectivityManager` so `http://192.168.4.1` works reliably even when **Mobile Data is ON**.
+  - Scan nearby 2.4 GHz networks (async polling), enter SSID manually (preserves trailing spaces), save router Wi-Fi, update Hotspot SSID & WPA2 password (`8–63` chars), and reset forgotten Hotspot credentials locally or **remotely** from the Dashboard (`ENABLE_AP` / `RESET_AP` / `DISABLE_AP`).
+  - **Scoped Release Cleartext Exception**: `network_security_config.xml` enforces HTTPS/WSS globally (`cleartextTrafficPermitted="false"`) and allows plain HTTP strictly for `192.168.4.1` only.
+- **Release TLS Enforcement**: Release builds disallow cleartext HTTP/WS for all internet domains.
 
 ## Configuration (`AndroidAPP/.env`)
 ```bash

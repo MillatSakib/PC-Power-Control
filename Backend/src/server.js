@@ -398,6 +398,43 @@ export function createBackendApp(config, deps = {}) {
     );
   });
 
+  app.post('/api/device/hotspot', requireSessionEncrypted, async (req, res) => {
+    const result = await deviceService.triggerHotspotAction({
+      username: req.session.username,
+      idempotencyKey: req.decryptedBody.idempotencyKey,
+      action: req.decryptedBody.action,
+      publishCommand,
+    });
+
+    if (!result.ok) {
+      return sendEncrypted(
+        res,
+        req,
+        result.status,
+        {
+          error: result.code,
+          message: result.message,
+          state: deviceService.getSnapshot(),
+        },
+        req.session.sessionKey,
+        req.session.sessionId
+      );
+    }
+
+    return sendEncrypted(
+      res,
+      req,
+      result.deduplicated ? 200 : 202,
+      {
+        deduplicated: result.deduplicated,
+        command: result.command,
+        state: deviceService.getSnapshot(),
+      },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
   app.get('/api/device/commands', requireSessionEncrypted, (req, res) => {
     return sendEncrypted(
       res,

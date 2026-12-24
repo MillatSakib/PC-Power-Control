@@ -3,9 +3,14 @@
 // Copy this file to "secrets.h" in the same folder and fill in your real values.
 // Never commit secrets.h to version control.
 
-// Wi-Fi credentials
+// Wi-Fi credentials (factory default; can be updated from the Android app hotspot config)
 #define WIFI_SSID "YOUR_WIFI_SSID"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+
+// Setup Hotspot (SoftAP) factory defaults — WPA2-PSK password must be 8-63 chars.
+// Reset anytime by holding onboard FLASH (D3) or D5-to-G switch for 5s, or remotely from app.
+#define AP_DEFAULT_SSID "PowerCtrl-Setup"
+#define AP_DEFAULT_PASSWORD "ChangeSetupApPass!2026"
 
 // MQTT Broker settings (MQTTS over TLS 1.2+ on port 8883)
 #define MQTT_HOST "mqtt.yourdomain.com"  // Or your broker LAN IP (e.g. 192.168.x.x)

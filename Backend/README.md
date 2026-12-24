@@ -7,6 +7,8 @@ Encrypted Node.js Express 5 + `ws` + `mqtt` backend bridging the **Android app**
 - **Exactly-Once Relay Control**:
   - `POST /api/device/power` — normal `POWER_PULSE` strictly clamped to **`500–700 ms`** (default `600 ms`).
   - `POST /api/device/force-shutdown` — `FORCE_SHUTDOWN` strictly clamped to **`4000–8000 ms`** (default `6000 ms`) with dynamic ACK timeout (`durationMs + 8s`).
+  - `POST /api/device/hotspot` — remote hotspot control (`ENABLE_AP`, `RESET_AP`, `DISABLE_AP`) via encrypted QoS 2 command without touching the relay mutex or cooldown.
+  - Telemetry now also tracks `apActive` (bool) and `apSec` (remaining on-demand hotspot seconds).
   - Shared UUID `idempotencyKey`, active-command mutex (`409`), cooldown lock (`429`), offline rejection (`503`), MQTT `QoS 2`, `clean: false`, `retain: false`, and `bootId`-bound LWT.
 - **3-Second Offline Heartbeat Watchdog**: Automatically transitions offline on silent unplug/Wi-Fi loss (`DEVICE_HEARTBEAT_TIMEOUT_MS=3000`), clears stale telemetry, fails in-flight commands, and broadcasts via WebSocket.
 - **Auth & Persistent JSON State**:
@@ -24,7 +26,7 @@ cp .env.example .env
 docker compose up -d mosquitto
 npm run dev
 ```
-Run automated tests (7/7 covering AES-GCM, REST+WS, idempotency, rate limit/replay, 30d JWT refresh, JSON preferences, watchdog, and force shutdown):
+Run automated tests (8/8 covering AES-GCM, REST+WS, idempotency, rate limit/replay, 30d JWT refresh, JSON preferences, watchdog, force shutdown, and remote hotspot control):
 ```bash
 npm test
 ```

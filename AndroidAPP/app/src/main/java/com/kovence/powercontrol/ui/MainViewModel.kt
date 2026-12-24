@@ -44,6 +44,7 @@ data class MainUiState(
     val selectedForceShutdownMs: Int = 6000,
     val safetyConfirmEnabled: Boolean = false,
     val isSendingPower: Boolean = false,
+    val isSendingHotspot: Boolean = false,
     val isRefreshing: Boolean = false,
     val hasLoadedState: Boolean = false,
     val cooldownRemainingMs: Long = 0L,
@@ -510,6 +511,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun triggerHotspotAction(action: String) {
+        val current = _uiState.value
+        val session = current.session ?: return
+        if (current.isSendingHotspot || !current.deviceState.online) return
+
+        val idempotencyKey = "and_ap_${UUID.randomUUID()}"
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSendingHotspot = true,
+                    bannerMessage = when (action) {
+                        "ENABLE_AP" -> "Enabling Controller hotspot..."
+                        "RESET_AP" -> "Resetting hotspot credentials..."
+                        else -> "Turning hotspot off..."
+                    },
+                    bannerIsError = false
+                )
+            }
+            val result = apiClient.triggerHotspotAction(session, idempotencyKey, action)
+            val finalResult = if (result is ApiResult.Failure && result.statusCode == 401) {
+                val refreshed = tryRefreshSession(force = true)
+                if (refreshed != null) {
+                    realtimeClient.start(refreshed)
+                    apiClient.triggerHotspotAction(refreshed, idempotencyKey, action)
+                } else {
+                    _uiState.update { it.copy(isSendingHotspot = false) }
+                    return@launch
+                }
+            } else {
+                result
+            }
+            when (finalResult) {
+                is ApiResult.Failure -> {
+                    if (finalResult.statusCode == 401) {
+                        handleSessionExpired(finalResult.message)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSendingHotspot = false,
+                                bannerMessage = finalResult.message,
+                                bannerIsError = true
+                            )
+                        }
+                    }
+                }
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isSendingHotspot = false) }
+                    applyCommandUpdate(finalResult.data.command)
+                    applyDeviceState(finalResult.data.state, null)
+                }
+            }
+        }
+    }
+
     private fun startSessionSync(session: AuthSession) {
         realtimeClient.start(session)
         refreshState()
@@ -529,11 +584,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyCommandUpdate(record: CommandRecord) {
         val isForceShutdown = record.action == "FORCE_SHUTDOWN"
+        val isApAction = record.action == "ENABLE_AP" || record.action == "RESET_AP" || record.action == "DISABLE_AP"
         val durationLabel = if (isForceShutdown) "${record.durationMs / 1000}s" else "${record.durationMs} ms"
         if (isForceShutdown && record.status == "completed" && record.cmdId.isNotBlank() &&
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
         ) {
             _toastEvents.tryEmit("Force shutdown completed ($durationLabel)")
+        } else if (isApAction && record.status == "completed" && record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
+        ) {
+            val toastText = when (record.action) {
+                "ENABLE_AP" -> "Controller hotspot enabled (10 min)"
+                "RESET_AP" -> "Hotspot reset to default credentials"
+                else -> "Controller hotspot turned off"
+            }
+            _toastEvents.tryEmit(toastText)
         }
 
         _uiState.update { prev ->
@@ -552,11 +617,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     false
                 )
                 "completed" -> Pair(
-                    if (isForceShutdown) "Force shutdown pulse completed ($durationLabel)."
-                    else "Power button pulse completed ($durationLabel).",
+                    when (record.action) {
+                        "ENABLE_AP" -> "Controller hotspot enabled for 10 min."
+                        "RESET_AP" -> "Hotspot reset to factory default credentials."
+                        "DISABLE_AP" -> "Controller hotspot turned off."
+                        "FORCE_SHUTDOWN" -> "Force shutdown pulse completed ($durationLabel)."
+                        else -> "Power button pulse completed ($durationLabel)."
+                    },
                     false
                 )
-                "duplicate" -> Pair("Duplicate command blocked by NodeMCU.", false)
+                "duplicate" -> Pair("Duplicate command blocked by Controller.", false)
                 "expired" -> Pair(record.error ?: "Command expired before delivery.", true)
                 "rejected", "busy", "timeout", "failed" -> Pair(record.error ?: "Command ${record.status}.", true)
                 else -> Pair(prev.bannerMessage, prev.bannerIsError)

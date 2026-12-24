@@ -26,6 +26,35 @@ constexpr uint32_t STATUS_LED_OFF_INTERVAL_MS = 60000UL;  // 1 minute OFF
 constexpr uint32_t STATUS_LED_ON_DURATION_MS = 5000UL;    // 5 seconds ON
 
 // =============================================================================
+// Config Hotspot (Smart Auto-AP + On-Demand) & Hardware Reset Pins
+// =============================================================================
+// Built-in FLASH button (D3 / GPIO0, active-LOW after boot) AND dedicated external
+// jumper/push-switch pin (D5 / GPIO14, Right Pin 8 next to G/Right Pin 7 on HW-625).
+// Hold 2s -> Enable Hotspot (10 min), 5s -> Reset Hotspot creds, 10s -> Full Wi-Fi reset.
+constexpr uint8_t FLASH_BUTTON_PIN = D3;        // GPIO0 (built-in FLASH button)
+constexpr uint8_t AP_RESET_SWITCH_PIN = D5;     // GPIO14 (external push switch / jumper to G)
+constexpr uint32_t AP_ENABLE_HOLD_MS = 2000UL;
+constexpr uint32_t AP_RESET_HOLD_MS = 5000UL;
+constexpr uint32_t FULL_WIFI_RESET_HOLD_MS = 10000UL;
+
+// Recommended: false (Smart Auto-AP saves ESP8266 heap for MQTTS TLS & reduces exposure).
+// Turns ON automatically when router Wi-Fi fails > AP_AUTO_ENABLE_AFTER_MS, or on demand.
+constexpr bool AP_ALWAYS_ON = false;
+constexpr uint32_t AP_AUTO_ENABLE_AFTER_MS = 15000UL;
+constexpr uint32_t AP_ONDEMAND_TIMEOUT_MS = 10UL * 60UL * 1000UL;  // 10 minutes
+constexpr uint8_t AP_MAX_CONNECTIONS = 1;
+constexpr uint8_t AP_CHANNEL = 1;
+constexpr uint16_t CONFIG_HTTP_PORT = 80;
+constexpr const char* NET_CONFIG_PATH = "/net_config.json";
+
+#ifndef AP_DEFAULT_SSID
+#define AP_DEFAULT_SSID "PowerCtrl-Setup"
+#endif
+#ifndef AP_DEFAULT_PASSWORD
+#define AP_DEFAULT_PASSWORD "ChangeSetupApPass!2026"
+#endif
+
+// =============================================================================
 // Relay Pulse Safety & Timing
 // =============================================================================
 constexpr uint32_t RELAY_MIN_PULSE_MS = 500;
