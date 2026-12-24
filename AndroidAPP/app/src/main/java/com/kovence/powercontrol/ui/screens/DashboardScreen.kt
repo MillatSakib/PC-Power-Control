@@ -43,8 +43,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Shield
@@ -83,13 +85,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kovence.powercontrol.R
@@ -119,27 +126,50 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class ControlMode { POWER, RESTART, FORCE_SHUTDOWN }
+private const val RESTART_HOLD_MS = 5000
+
 @Composable
 fun DashboardScreen(
     uiState: MainUiState,
     onPowerPress: () -> Unit,
+    onRestartPress: () -> Unit,
     onForceShutdown: () -> Unit,
     onSelectDuration: (Int) -> Unit,
+    onSelectRestartDuration: (Int) -> Unit,
     onSelectForceShutdownDuration: (Int) -> Unit,
     onToggleSafetyConfirm: (Boolean) -> Unit,
+    onToggleUpsAlerts: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onRefresh: () -> Unit,
     onOpenConfig: () -> Unit,
     onLogout: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val state = uiState.deviceState
     var showConfirmDialog by remember { mutableStateOf(false) }
-    var isForceShutdownMode by remember { mutableStateOf(false) }
-    var isHoldingForceShutdown by remember { mutableStateOf(false) }
+    var showRestartOnConfirmDialog by remember { mutableStateOf(false) }
+    var showRestartOffWarningDialog by remember { mutableStateOf(false) }
+    var showRestartOffHoldDialog by remember { mutableStateOf(false) }
+    var controlMode by remember { mutableStateOf(ControlMode.POWER) }
+    var isHoldingAction by remember { mutableStateOf(false) }
     val holdProgress = remember { Animatable(0f) }
+    val offRestartHoldProgress = remember { Animatable(0f) }
+    var isHoldingOffRestart by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val isPcRunning = state.online && state.pcState == PcPowerState.ON
+    val isForceShutdownMode = controlMode == ControlMode.FORCE_SHUTDOWN
+    val isRestartMode = controlMode == ControlMode.RESTART
+    val isBatteryUnrestricted = remember(context, uiState.upsAlertsEnabled) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
+    }
 
     if (showConfirmDialog) {
         val dialogAccent = if (isPcRunning) AccentAmber else AccentBlueBright
@@ -201,6 +231,219 @@ fun DashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showRestartOnConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestartOnConfirmDialog = false },
+            containerColor = SurfaceCard,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Surface(
+                    shape = CircleShape,
+                    color = AccentAmberTint,
+                    border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            },
+            title = { Text("Confirm PC Restart") },
+            text = {
+                Text("Your PC is currently ON. Confirm to pulse the restart switch for ${uiState.selectedRestartMs} ms.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestartOnConfirmDialog = false
+                        onRestartPress()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentAmber,
+                        contentColor = CanvasBg
+                    )
+                ) {
+                    Text("Restart Now", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartOnConfirmDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showRestartOffWarningDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestartOffWarningDialog = false },
+            containerColor = SurfaceCard,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            shape = RoundedCornerShape(20.dp),
+            icon = {
+                Surface(
+                    shape = CircleShape,
+                    color = AccentAmberTint,
+                    border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            },
+            title = { Text("PC Appears to Be OFF") },
+            text = {
+                Text("Your PC does not appear to be running. If you still want to send a ${uiState.selectedRestartMs} ms restart pulse, continue to unlock the 5-second hold button.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRestartOffWarningDialog = false
+                        showRestartOffHoldDialog = true
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentAmber,
+                        contentColor = CanvasBg
+                    )
+                ) {
+                    Text("Continue", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartOffWarningDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showRestartOffHoldDialog) {
+        LaunchedEffect(isHoldingOffRestart, uiState.canTriggerPower) {
+            if (!isHoldingOffRestart || !uiState.canTriggerPower) {
+                offRestartHoldProgress.animateTo(0f, animationSpec = tween(durationMillis = 150))
+                return@LaunchedEffect
+            }
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            offRestartHoldProgress.snapTo(0f)
+            offRestartHoldProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = RESTART_HOLD_MS, easing = LinearEasing)
+            )
+            if (isHoldingOffRestart && uiState.canTriggerPower) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                isHoldingOffRestart = false
+                showRestartOffHoldDialog = false
+                onRestartPress()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {
+                isHoldingOffRestart = false
+                showRestartOffHoldDialog = false
+            },
+            containerColor = SurfaceCard,
+            titleContentColor = TextPrimary,
+            textContentColor = TextSecondary,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Hold 5s to Restart") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Press and hold the button below for 5 seconds to trigger the ${uiState.selectedRestartMs} ms restart pulse.",
+                        textAlign = TextAlign.Center
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(136.dp)
+                    ) {
+                        ForceShutdownRing(
+                            holdProgress = offRestartHoldProgress,
+                            isForceShutdownMode = true,
+                            isEnabled = uiState.canTriggerPower,
+                            ringColor = AccentAmber,
+                            ringSize = 130.dp
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .size(110.dp)
+                                .clip(CircleShape)
+                                .pointerInput(uiState.canTriggerPower) {
+                                    if (!uiState.canTriggerPower) return@pointerInput
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        isHoldingOffRestart = true
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id }
+                                                if (change == null || !change.pressed) break
+                                                change.consume()
+                                            }
+                                        } finally {
+                                            isHoldingOffRestart = false
+                                        }
+                                    }
+                                },
+                            shape = CircleShape,
+                            color = AccentAmberTint,
+                            border = BorderStroke(2.dp, AccentAmber)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = "Hold 5 seconds to restart",
+                                    tint = AccentAmber,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
+                    }
+                    PowerCaption(
+                        holdProgress = offRestartHoldProgress,
+                        selectedForceShutdownMs = RESTART_HOLD_MS,
+                        isHoldingForceShutdown = isHoldingOffRestart,
+                        isForceShutdownMode = true,
+                        isEnabled = uiState.canTriggerPower,
+                        accentColor = AccentAmber,
+                        baseCaption = "Press & hold 5s — release early to cancel"
+                    )
+                }
+            },
+            confirmButton = { },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        isHoldingOffRestart = false
+                        showRestartOffHoldDialog = false
+                    }
+                ) {
                     Text("Cancel", color = TextSecondary)
                 }
             }
@@ -464,6 +707,14 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = AccentRed.copy(alpha = 0.9f)
                         )
+                    } else if (state.autoShutdownSec > 0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Low UPS battery — safe auto-shutdown in ${state.autoShutdownSec}s",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AccentAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -487,31 +738,40 @@ fun DashboardScreen(
                 val interactionSource = remember { MutableInteractionSource() }
                 val isPressed by interactionSource.collectIsPressedAsState()
                 val scale by animateFloatAsState(
-                    targetValue = if ((isPressed || isHoldingForceShutdown) && isEnabled) 0.94f else 1f,
+                    targetValue = if ((isPressed || isHoldingAction) && isEnabled) 0.94f else 1f,
                     animationSpec = tween(durationMillis = 120),
                     label = "powerButtonScale"
                 )
+                val activeHoldDurationMs = when (controlMode) {
+                    ControlMode.FORCE_SHUTDOWN -> uiState.selectedForceShutdownMs.coerceIn(4000, 8000)
+                    ControlMode.RESTART -> RESTART_HOLD_MS
+                    ControlMode.POWER -> 0
+                }
+                val isHoldOnMainButton = isForceShutdownMode || (isRestartMode && isPcRunning)
 
-                LaunchedEffect(isHoldingForceShutdown, isEnabled, isForceShutdownMode, uiState.selectedForceShutdownMs) {
-                    if (!isHoldingForceShutdown || !isEnabled || !isForceShutdownMode) {
+                LaunchedEffect(isHoldingAction, isEnabled, controlMode, isPcRunning, activeHoldDurationMs) {
+                    if (!isHoldingAction || !isEnabled || !isHoldOnMainButton) {
                         holdProgress.animateTo(0f, animationSpec = tween(durationMillis = 160))
                         return@LaunchedEffect
                     }
-                    val holdDurationMs = uiState.selectedForceShutdownMs.coerceIn(4000, 8000)
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     holdProgress.snapTo(0f)
                     holdProgress.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = holdDurationMs, easing = LinearEasing)
+                        animationSpec = tween(durationMillis = activeHoldDurationMs, easing = LinearEasing)
                     )
-                    if (isHoldingForceShutdown && isEnabled && isForceShutdownMode) {
+                    if (isHoldingAction && isEnabled && isHoldOnMainButton) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        isHoldingForceShutdown = false
-                        onForceShutdown()
+                        isHoldingAction = false
+                        if (isForceShutdownMode) {
+                            onForceShutdown()
+                        } else if (isRestartMode && isPcRunning) {
+                            showRestartOnConfirmDialog = true
+                        }
                     }
                 }
 
-                // Mode switcher (Power Pulse | Force Shutdown)
+                // Mode switcher (Power | Restart | Force SD)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = CanvasRecessed,
@@ -524,25 +784,33 @@ fun DashboardScreen(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        val modes = listOf(false to "Power Pulse", true to "Force Shutdown")
-                        modes.forEach { (isForceMode, label) ->
-                            val selected = isForceShutdownMode == isForceMode
+                        val modes = listOf(
+                            ControlMode.POWER to "Power",
+                            ControlMode.RESTART to "Restart",
+                            ControlMode.FORCE_SHUTDOWN to "Force SD"
+                        )
+                        modes.forEach { (mode, label) ->
+                            val selected = controlMode == mode
+                            val isForceTab = mode == ControlMode.FORCE_SHUTDOWN
+                            val isRestartTab = mode == ControlMode.RESTART
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = !isBusy) {
-                                        isForceShutdownMode = isForceMode
-                                        isHoldingForceShutdown = false
+                                        controlMode = mode
+                                        isHoldingAction = false
                                     },
                                 shape = RoundedCornerShape(8.dp),
                                 color = when {
-                                    selected && isForceMode -> AccentRedTint
+                                    selected && isForceTab -> AccentRedTint
+                                    selected && isRestartTab -> AccentAmberTint
                                     selected -> SurfaceElevated
                                     else -> Color.Transparent
                                 },
                                 border = when {
-                                    selected && isForceMode -> BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f))
+                                    selected && isForceTab -> BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f))
+                                    selected && isRestartTab -> BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f))
                                     selected -> BorderStroke(1.dp, BorderStrong)
                                     else -> null
                                 }
@@ -555,10 +823,12 @@ fun DashboardScreen(
                                         text = label,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = when {
-                                            selected && isForceMode -> AccentRed
+                                            selected && isForceTab -> AccentRed
+                                            selected && isRestartTab -> AccentAmber
                                             selected -> TextPrimary
                                             else -> TextMuted
                                         },
+                                        maxLines = 1,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                     )
                                 }
@@ -569,11 +839,18 @@ fun DashboardScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val modeAccent = when (controlMode) {
+                    ControlMode.FORCE_SHUTDOWN -> AccentRed
+                    ControlMode.RESTART -> AccentAmber
+                    ControlMode.POWER -> AccentBlueBright
+                }
                 val buttonGlowColor by animateColorAsState(
                     targetValue = when {
                         state.relayActive -> AccentAmber.copy(alpha = 0.28f)
-                        isForceShutdownMode && isHoldingForceShutdown -> AccentRed.copy(alpha = 0.34f)
+                        isForceShutdownMode && isHoldingAction -> AccentRed.copy(alpha = 0.34f)
                         isForceShutdownMode && isEnabled -> AccentRed.copy(alpha = 0.18f)
+                        isRestartMode && isHoldingAction -> AccentAmber.copy(alpha = 0.34f)
+                        isRestartMode && isEnabled -> AccentAmber.copy(alpha = 0.18f)
                         isEnabled -> AccentBlue.copy(alpha = 0.20f)
                         else -> Color.Transparent
                     },
@@ -583,6 +860,7 @@ fun DashboardScreen(
                     targetValue = when {
                         state.relayActive -> AccentAmberTint
                         isForceShutdownMode && isEnabled -> AccentRedTint
+                        isRestartMode && isEnabled -> AccentAmberTint
                         isEnabled -> AccentBlueTint
                         else -> SurfaceElevated
                     },
@@ -592,6 +870,7 @@ fun DashboardScreen(
                     targetValue = when {
                         state.relayActive -> AccentAmber
                         isForceShutdownMode && isEnabled -> AccentRed.copy(alpha = 0.85f)
+                        isRestartMode && isEnabled -> AccentAmber.copy(alpha = 0.85f)
                         isEnabled -> AccentBlueBright.copy(alpha = 0.85f)
                         else -> BorderSubtle
                     },
@@ -601,18 +880,19 @@ fun DashboardScreen(
                     targetValue = when {
                         state.relayActive -> AccentAmber
                         isForceShutdownMode && isEnabled -> AccentRed
+                        isRestartMode && isEnabled -> AccentAmber
                         isEnabled -> AccentBlueBright
                         else -> TextMuted
                     },
                     label = "powerIcon"
                 )
 
-                val holdPointerModifier = if (isForceShutdownMode && isEnabled) {
-                    Modifier.pointerInput(isEnabled, isForceShutdownMode) {
+                val holdPointerModifier = if (isHoldOnMainButton && isEnabled) {
+                    Modifier.pointerInput(isEnabled, controlMode, isPcRunning) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
-                            isHoldingForceShutdown = true
+                            isHoldingAction = true
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -625,7 +905,7 @@ fun DashboardScreen(
                                     change.consume()
                                 }
                             } finally {
-                                isHoldingForceShutdown = false
+                                isHoldingAction = false
                             }
                         }
                     }
@@ -657,8 +937,9 @@ fun DashboardScreen(
                         Box(contentAlignment = Alignment.Center) {
                             ForceShutdownRing(
                                 holdProgress = holdProgress,
-                                isForceShutdownMode = isForceShutdownMode,
-                                isEnabled = isEnabled
+                                isForceShutdownMode = isHoldOnMainButton,
+                                isEnabled = isEnabled,
+                                ringColor = if (isRestartMode) AccentAmber else AccentRed
                             )
 
                             val buttonModifier = Modifier
@@ -666,7 +947,7 @@ fun DashboardScreen(
                                 .scale(scale)
                                 .clip(CircleShape)
                                 .then(
-                                    if (isForceShutdownMode) {
+                                    if (isHoldOnMainButton) {
                                         holdPointerModifier
                                     } else {
                                         Modifier.clickable(
@@ -675,8 +956,11 @@ fun DashboardScreen(
                                             enabled = isEnabled,
                                             role = Role.Button,
                                             onClick = {
-                                                // Always confirm when PC is ON, regardless of the toggle setting.
-                                                if (uiState.safetyConfirmEnabled || isPcRunning) {
+                                                if (isRestartMode) {
+                                                    // PC is OFF -> warning first, then unlock 5s hold button.
+                                                    showRestartOffWarningDialog = true
+                                                } else if (uiState.safetyConfirmEnabled || isPcRunning) {
+                                                    // Always confirm when PC is ON, regardless of the toggle setting.
                                                     showConfirmDialog = true
                                                 } else {
                                                     onPowerPress()
@@ -699,14 +983,16 @@ fun DashboardScreen(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(46.dp),
                                             strokeWidth = 3.dp,
-                                            color = if (state.relayActive) AccentAmber else AccentBlueBright
+                                            color = if (state.relayActive) AccentAmber else modeAccent
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Rounded.PowerSettingsNew,
+                                            imageVector = if (isRestartMode) Icons.Rounded.RestartAlt else Icons.Rounded.PowerSettingsNew,
                                             contentDescription = when {
-                                                !isEnabled -> "Power button disabled"
+                                                !isEnabled -> "Control button disabled"
                                                 isForceShutdownMode -> "Hold to force shutdown"
+                                                isRestartMode && isPcRunning -> "Hold 5 seconds to restart PC"
+                                                isRestartMode -> "Restart PC (PC appears OFF)"
                                                 else -> "Press PC power button"
                                             },
                                             tint = iconTint,
@@ -724,25 +1010,28 @@ fun DashboardScreen(
                 val forceSec = uiState.selectedForceShutdownMs / 1000
                 PowerCaption(
                     holdProgress = holdProgress,
-                    selectedForceShutdownMs = uiState.selectedForceShutdownMs,
-                    isHoldingForceShutdown = isHoldingForceShutdown,
-                    isForceShutdownMode = isForceShutdownMode,
+                    selectedForceShutdownMs = activeHoldDurationMs,
+                    isHoldingForceShutdown = isHoldingAction,
+                    isForceShutdownMode = isHoldOnMainButton,
                     isEnabled = isEnabled,
+                    accentColor = if (isRestartMode) AccentAmber else AccentRed,
                     baseCaption = when {
                         isInitialServerError -> "Waiting for server connection..."
                         isAwaitingInitialData -> "Syncing device status..."
                         uiState.connectionStatus != ConnectionStatus.LIVE -> "Disabled — server stream disconnected"
                         !state.online -> "Disabled — Controller is offline"
                         state.bootId.isNullOrBlank() -> "Disabled — awaiting device handshake"
-                        state.relayActive -> if (state.lastCommand?.action == "FORCE_SHUTDOWN") {
-                            "Force shutdown active — holding switch"
-                        } else {
-                            "Relay energized — holding switch"
+                        state.relayActive -> when (state.lastCommand?.action) {
+                            "FORCE_SHUTDOWN" -> "Force shutdown active — holding switch"
+                            "RESTART" -> "Restart active — pulsing reset switch"
+                            else -> "Relay energized — holding switch"
                         }
                         uiState.isSendingPower || state.commandInProgress -> "Sending command..."
                         uiState.cooldownRemainingMs > 0L ->
                             "Cooldown ready in ${((uiState.cooldownRemainingMs + 999L) / 1000L)}s"
                         isForceShutdownMode -> "Press and hold ${forceSec}s to force shutdown"
+                        isRestartMode && isPcRunning -> "Hold 5s, then confirm to restart (${uiState.selectedRestartMs} ms)"
+                        isRestartMode -> "Tap to warn & unlock 5s restart hold (${uiState.selectedRestartMs} ms)"
                         else -> "Tap once to pulse relay (${uiState.selectedDurationMs} ms)"
                     }
                 )
@@ -768,7 +1057,7 @@ fun DashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !isBusy && !isHoldingForceShutdown) {
+                                        .clickable(enabled = !isBusy && !isHoldingAction) {
                                             onSelectForceShutdownDuration(ms)
                                         },
                                     shape = RoundedCornerShape(8.dp),
@@ -783,6 +1072,33 @@ fun DashboardScreen(
                                             text = "${ms / 1000}s",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (selected) AccentRed else TextMuted,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (isRestartMode) {
+                            listOf(500, 600, 700).forEach { ms ->
+                                val selected = uiState.selectedRestartMs == ms
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isBusy && !isHoldingAction) {
+                                            onSelectRestartDuration(ms)
+                                        },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) AccentAmberTint else Color.Transparent,
+                                    border = if (selected) BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)) else null
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = "$ms ms",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) AccentAmber else TextMuted,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                         )
                                     }
@@ -848,6 +1164,37 @@ fun DashboardScreen(
                             )
                         }
                     }
+                } else if (isRestartMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = if (isPcRunning) "5s hold + confirmation guard" else "OFF warning + 5s hold guard",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (isPcRunning) {
+                                    "Hold 5s, then confirm dialog to pulse reset switch"
+                                } else {
+                                    "Confirm warning first, then hold 5s to restart"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
+                        }
+                    }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -877,6 +1224,80 @@ fun DashboardScreen(
                                 uncheckedBorderColor = BorderStrong
                             )
                         )
+                    }
+                }
+            }
+        }
+
+        // UPS & Power Call Alerts Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceCard,
+            border = BorderStroke(1.dp, if (uiState.upsAlertsEnabled) AccentAmber.copy(alpha = 0.35f) else BorderSubtle)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconWell(
+                            icon = Icons.Rounded.NotificationsActive,
+                            tint = if (uiState.upsAlertsEnabled) AccentAmber else TextMuted
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "UPS & Power Call Alerts",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (uiState.upsAlertsEnabled) {
+                                    "Always-on background monitor enabled"
+                                } else {
+                                    "Calls on outage, low battery, or PC OFF"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = uiState.upsAlertsEnabled,
+                        onCheckedChange = onToggleUpsAlerts,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CanvasBg,
+                            checkedTrackColor = AccentAmber,
+                            uncheckedThumbColor = TextSecondary,
+                            uncheckedTrackColor = SurfaceElevated,
+                            uncheckedBorderColor = BorderStrong
+                        )
+                    )
+                }
+                if (uiState.upsAlertsEnabled && !isBatteryUnrestricted) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Set Battery to Unrestricted for 24/7 reliability",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenBatterySettings) {
+                            Text("Allow", color = AccentAmber, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -1207,17 +1628,19 @@ private fun PulsingDot(
 private fun ForceShutdownRing(
     holdProgress: Animatable<Float, AnimationVector1D>,
     isForceShutdownMode: Boolean,
-    isEnabled: Boolean
+    isEnabled: Boolean,
+    ringColor: Color = AccentRed,
+    ringSize: Dp = 154.dp
 ) {
     // Reading holdProgress.value exclusively inside Canvas draw phase avoids parent recompositions.
-    Canvas(modifier = Modifier.size(154.dp)) {
+    Canvas(modifier = Modifier.size(ringSize)) {
         val progress = holdProgress.value
         if (!isForceShutdownMode && progress <= 0f) return@Canvas
         val strokePx = 6.dp.toPx()
         val inset = strokePx / 2f
         val arcSize = Size(size.width - strokePx, size.height - strokePx)
         drawArc(
-            color = AccentRed.copy(alpha = if (isEnabled) 0.16f else 0.08f),
+            color = ringColor.copy(alpha = if (isEnabled) 0.16f else 0.08f),
             startAngle = -90f,
             sweepAngle = 360f,
             useCenter = false,
@@ -1227,7 +1650,7 @@ private fun ForceShutdownRing(
         )
         if (progress > 0f) {
             drawArc(
-                color = AccentRed,
+                color = ringColor,
                 startAngle = -90f,
                 sweepAngle = 360f * progress,
                 useCenter = false,
@@ -1246,7 +1669,8 @@ private fun PowerCaption(
     isHoldingForceShutdown: Boolean,
     isForceShutdownMode: Boolean,
     isEnabled: Boolean,
-    baseCaption: String
+    baseCaption: String,
+    accentColor: Color = AccentRed
 ) {
     // Quantize countdown to 0.1s increments so text recomposes at most 10 Hz during hold.
     val remainingTenths by remember(holdProgress, selectedForceShutdownMs, isHoldingForceShutdown) {
@@ -1264,7 +1688,7 @@ private fun PowerCaption(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
         color = when {
-            isForceShutdownMode && isHoldingForceShutdown -> AccentRed
+            isForceShutdownMode && isHoldingForceShutdown -> accentColor
             isEnabled -> TextPrimary
             else -> TextSecondary
         }
@@ -1542,9 +1966,11 @@ private fun CommandRow(cmd: CommandRecord) {
     }
 
     val isForceShutdown = cmd.action == "FORCE_SHUTDOWN"
+    val isRestart = cmd.action == "RESTART"
     val isApAction = cmd.action == "ENABLE_AP" || cmd.action == "RESET_AP" || cmd.action == "DISABLE_AP"
     val actionTitle = when (cmd.action) {
         "FORCE_SHUTDOWN" -> "Force Shutdown"
+        "RESTART" -> "Restart PC"
         "ENABLE_AP" -> "Hotspot Enabled"
         "RESET_AP" -> "Hotspot Reset"
         "DISABLE_AP" -> "Hotspot Off"

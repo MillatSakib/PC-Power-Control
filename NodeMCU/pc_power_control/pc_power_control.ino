@@ -37,7 +37,7 @@ ReplayGuard g_replayGuard;
 WifiConfigPortal g_portal;
 
 // Static scratch buffers (keeps ESP8266 4 KB continuation stack virtually empty).
-char g_txPlain[300];
+char g_txPlain[384];
 char g_txAad[64];
 char g_txEnvelope[MAX_MQTT_PAYLOAD_LEN];
 char g_rxPlain[320];
@@ -94,6 +94,22 @@ uint32_t g_lastNtpLog = 0;
 uint32_t g_lastUptimeMillis = 0;
 uint64_t g_totalUptimeMs = 0;
 
+// UPS digital-input pulse decoder & local safe auto-shutdown state (works even offline).
+bool g_upsRawLast = false;
+bool g_upsStableActive = false;
+bool g_upsWaitForIdle = false;
+uint32_t g_upsDebounceAt = 0;
+uint32_t g_upsPulseStartedAt = 0;
+bool g_hasOutageCooldown = false;
+bool g_hasLowBattCooldown = false;
+uint32_t g_lastOutageEventAt = 0;
+uint32_t g_lastLowBattEventAt = 0;
+char g_pendingUpsEvent[20]{};
+uint32_t g_pendingUpsPulseMs = 0;
+uint32_t g_pendingUpsQueuedAt = 0;
+bool g_autoShutdownPending = false;
+uint32_t g_autoShutdownAt = 0;
+
 // Periodic onboard LED heartbeat state (OFF 60s -> ON 5s -> repeat) + non-blocking blink feedback
 bool g_statusLedOn = false;
 uint32_t g_nextStatusLedToggle = 0;
@@ -115,6 +131,144 @@ static inline uint64_t getUptimeSec(uint32_t now) {
 static inline void writeRelayOutput(bool active) {
   uint8_t level = (RELAY_ACTIVE_HIGH ? (active ? HIGH : LOW) : (active ? LOW : HIGH));
   digitalWrite(RELAY_PIN, level);
+}
+
+static inline void writeRestartRelayOutput(bool active) {
+  uint8_t level = (RESTART_RELAY_ACTIVE_HIGH ? (active ? HIGH : LOW) : (active ? LOW : HIGH));
+  digitalWrite(RESTART_RELAY_PIN, level);
+}
+
+static inline bool readUpsInputActive() {
+  bool high = (digitalRead(UPS_INPUT_PIN) == HIGH);
+  return UPS_INPUT_ACTIVE_HIGH ? high : !high;
+}
+
+static void queueUpsEvent(const char* eventName, uint32_t pulseMs, uint32_t now) {
+  strncpy(g_pendingUpsEvent, eventName, sizeof(g_pendingUpsEvent) - 1);
+  g_pendingUpsEvent[sizeof(g_pendingUpsEvent) - 1] = '\0';
+  g_pendingUpsPulseMs = pulseMs;
+  g_pendingUpsQueuedAt = now;
+  g_telemetryDirty = true;
+  g_stateChangeTelemetry = true;
+}
+
+static uint32_t getAutoShutdownRemainingSec(uint32_t now) {
+  if (!g_autoShutdownPending) return 0;
+  if (timeReached(now, g_autoShutdownAt)) return 0;
+  return (static_cast<uint32_t>(g_autoShutdownAt - now) + 999UL) / 1000UL;
+}
+
+// Debounced pulse-width decoder on D7 (GPIO13, 3.3V-safe):
+//   - 10s +- 500ms -> POWER_OUTAGE
+//   -  2s +- 500ms -> BATTERY_LOW (+ arms 2-min graceful auto-shutdown if PC is ON)
+static void handleUpsInput(uint32_t now) {
+  // Drop stale queued event if offline longer than cooldown window.
+  if (g_pendingUpsEvent[0] != '\0' && timeReached(now, g_pendingUpsQueuedAt + UPS_EVENT_COOLDOWN_MS)) {
+    g_pendingUpsEvent[0] = '\0';
+    g_pendingUpsPulseMs = 0;
+  }
+
+  bool rawActive = readUpsInputActive();
+  if (rawActive != g_upsRawLast) {
+    g_upsRawLast = rawActive;
+    g_upsDebounceAt = now;
+  }
+  if (!timeReached(now, g_upsDebounceAt + UPS_DEBOUNCE_MS)) {
+    return;
+  }
+
+  // Boot-safe guard: ignore shorted/held pin at power-on until it returns idle once.
+  if (g_upsWaitForIdle) {
+    if (!rawActive) {
+      g_upsWaitForIdle = false;
+      g_upsStableActive = false;
+    }
+    return;
+  }
+
+  if (rawActive == g_upsStableActive) {
+    return;
+  }
+
+  g_upsStableActive = rawActive;
+
+  if (g_upsStableActive) {
+    g_upsPulseStartedAt = g_upsDebounceAt;
+    Serial.println("[UPS] Input pulse started.");
+    return;
+  }
+
+  uint32_t pulseMs = g_upsDebounceAt - g_upsPulseStartedAt;
+  Serial.printf("[UPS] Input pulse ended (duration=%u ms)\n", pulseMs);
+
+  const bool isOutage =
+      (pulseMs >= (UPS_OUTAGE_PULSE_MS - UPS_PULSE_TOLERANCE_MS)) &&
+      (pulseMs <= (UPS_OUTAGE_PULSE_MS + UPS_PULSE_TOLERANCE_MS));
+  const bool isLowBatt =
+      (pulseMs >= (UPS_LOW_BATT_PULSE_MS - UPS_PULSE_TOLERANCE_MS)) &&
+      (pulseMs <= (UPS_LOW_BATT_PULSE_MS + UPS_PULSE_TOLERANCE_MS));
+
+  if (isOutage) {
+    if (!g_hasOutageCooldown || timeReached(now, g_lastOutageEventAt + UPS_EVENT_COOLDOWN_MS)) {
+      g_lastOutageEventAt = now;
+      g_hasOutageCooldown = true;
+      queueUpsEvent("POWER_OUTAGE", pulseMs, now);
+      queueLedBlink(3, 120);
+      Serial.printf("[UPS] POWER_OUTAGE detected (%u ms)\n", pulseMs);
+    } else {
+      Serial.println("[UPS] POWER_OUTAGE suppressed (cooldown active).");
+    }
+  } else if (isLowBatt) {
+    if (!g_hasLowBattCooldown || timeReached(now, g_lastLowBattEventAt + UPS_EVENT_COOLDOWN_MS)) {
+      g_lastLowBattEventAt = now;
+      g_hasLowBattCooldown = true;
+      queueUpsEvent("BATTERY_LOW", pulseMs, now);
+      queueLedBlink(6, 70);
+      Serial.printf("[UPS] BATTERY_LOW detected (%u ms)\n", pulseMs);
+      if (USE_UPS_AUTO_SHUTDOWN && g_pcState == PcState::ON) {
+        g_autoShutdownPending = true;
+        g_autoShutdownAt = now + UPS_LOW_BATT_AUTO_SHUTDOWN_MS;
+        Serial.printf("[UPS] Safe auto-shutdown scheduled in %us\n",
+                      static_cast<unsigned>(UPS_LOW_BATT_AUTO_SHUTDOWN_MS / 1000UL));
+      } else if (USE_UPS_AUTO_SHUTDOWN) {
+        Serial.println("[UPS] Auto-shutdown skipped (PC is not ON).");
+      }
+    } else {
+      Serial.println("[UPS] BATTERY_LOW suppressed (cooldown active).");
+    }
+  } else {
+    Serial.printf("[UPS] Ignored out-of-range pulse (%u ms)\n", pulseMs);
+  }
+}
+
+// Local graceful auto-shutdown after BATTERY_LOW (safe even if Wi-Fi/VPS is down).
+static void updateAutoShutdown(uint32_t now) {
+  if (!g_autoShutdownPending) return;
+
+  if (g_pcState != PcState::ON) {
+    g_autoShutdownPending = false;
+    g_telemetryDirty = true;
+    g_stateChangeTelemetry = true;
+    Serial.println("[UPS] Auto-shutdown cancelled (PC is no longer ON).");
+    return;
+  }
+
+  if (!timeReached(now, g_autoShutdownAt)) return;
+  if (g_relayActive) return;
+  if (g_hasActiveCooldown && !timeReached(now, g_cooldownUntil)) return;
+
+  g_autoShutdownPending = false;
+  g_activeCmdId[0] = '\0';
+  strncpy(g_activeAction, "AUTO_SHUTDOWN", sizeof(g_activeAction) - 1);
+  g_activeAction[sizeof(g_activeAction) - 1] = '\0';
+
+  g_relayActive = true;
+  g_relayOffAt = now + RELAY_DEFAULT_PULSE_MS;
+  writeRelayOutput(true);
+  queueUpsEvent("AUTO_SHUTDOWN", 0, now);
+  queueLedBlink(4, 100);
+  Serial.printf("[UPS] Safe auto-shutdown Power Pulse started (%u ms on GPIO%u)\n",
+                RELAY_DEFAULT_PULSE_MS, RELAY_PIN);
 }
 
 static inline void setStatusLed(bool on) {
@@ -262,6 +416,11 @@ static void publishTelemetry() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = getUptimeSec(millis());
   doc["freeHeap"] = ESP.getFreeHeap();
+  doc["autoShutdownSec"] = getAutoShutdownRemainingSec(millis());
+  if (g_pendingUpsEvent[0] != '\0') {
+    doc["upsEvent"] = g_pendingUpsEvent;
+    doc["upsPulseMs"] = g_pendingUpsPulseMs;
+  }
   doc["ts"] = static_cast<int64_t>(time(nullptr));
 
   serializeJson(doc, g_txPlain, sizeof(g_txPlain));
@@ -273,6 +432,10 @@ static void publishTelemetry() {
     g_telemetryDirty = false;
     g_stateChangeTelemetry = false;
     g_telemetryRetryAfter = 0;
+    if (g_pendingUpsEvent[0] != '\0') {
+      g_pendingUpsEvent[0] = '\0';
+      g_pendingUpsPulseMs = 0;
+    }
   } else {
     // Back off 250ms before retrying if outbox/heap was temporarily tight.
     g_telemetryRetryAfter = millis() + 250UL;
@@ -349,23 +512,32 @@ static void updateRelayStateMachine(uint32_t now) {
   if (!g_relayActive) return;
 
   if (timeReached(now, g_relayOffAt)) {
-    writeRelayOutput(false);
+  const bool isForceShutdown = (strcmp(g_activeAction, "FORCE_SHUTDOWN") == 0);
+  const bool isRestart = (strcmp(g_activeAction, "RESTART") == 0);
+  const bool isAutoShutdown = (strcmp(g_activeAction, "AUTO_SHUTDOWN") == 0);
+    if (isRestart) {
+      writeRestartRelayOutput(false);
+    } else {
+      writeRelayOutput(false);
+    }
     g_relayActive = false;
     g_cooldownUntil = now + RELAY_COOLDOWN_MS;
     g_hasActiveCooldown = true;
     g_telemetryDirty = true;
     g_stateChangeTelemetry = true;
-    const bool isForceShutdown = (strcmp(g_activeAction, "FORCE_SHUTDOWN") == 0);
     Serial.printf("[RELAY] %s finished for %s (GPIO%u -> %s)\n",
-                  isForceShutdown ? "Force shutdown" : "Pulse",
-                  g_activeCmdId, RELAY_PIN, RELAY_ACTIVE_HIGH ? "LOW" : "HIGH");
+                  isRestart ? "Restart pulse" : (isAutoShutdown ? "Auto shutdown" : (isForceShutdown ? "Force shutdown" : "Pulse")),
+                  g_activeCmdId[0] ? g_activeCmdId : "local-ups",
+                  isRestart ? RESTART_RELAY_PIN : RELAY_PIN,
+                  (isRestart ? RESTART_RELAY_ACTIVE_HIGH : RELAY_ACTIVE_HIGH) ? "LOW" : "HIGH");
 
     if (strlen(g_activeCmdId) > 0) {
       publishAck(g_activeCmdId, "completed",
-                 isForceShutdown ? "Force shutdown pulse completed." : "Relay pulse completed.");
+                 isRestart ? "Restart relay pulse completed."
+                           : (isForceShutdown ? "Force shutdown pulse completed." : "Relay pulse completed."));
       g_activeCmdId[0] = '\0';
-      g_activeAction[0] = '\0';
     }
+    g_activeAction[0] = '\0';
   }
 }
 
@@ -386,6 +558,7 @@ static void handleDecryptedCommand(const char* plainJson) {
   int64_t ttlSec = doc["ttlSec"].is<int64_t>() ? doc["ttlSec"].as<int64_t>() : DEFAULT_CMD_TTL_SEC;
   const bool isPowerPulse = (strcmp(action, "POWER_PULSE") == 0);
   const bool isForceShutdown = (strcmp(action, "FORCE_SHUTDOWN") == 0);
+  const bool isRestart = (strcmp(action, "RESTART") == 0);
   const bool isEnableAp = (strcmp(action, "ENABLE_AP") == 0);
   const bool isResetAp = (strcmp(action, "RESET_AP") == 0);
   const bool isDisableAp = (strcmp(action, "DISABLE_AP") == 0);
@@ -393,7 +566,7 @@ static void handleDecryptedCommand(const char* plainJson) {
   uint32_t requestedMs = doc["durationMs"] |
       (isForceShutdown ? FORCE_SHUTDOWN_DEFAULT_MS : RELAY_DEFAULT_PULSE_MS);
 
-  if (!isPowerPulse && !isForceShutdown && !isApAction) {
+  if (!isPowerPulse && !isForceShutdown && !isRestart && !isApAction) {
     if (strlen(cmdId) > 0) publishAck(cmdId, "rejected", "Unsupported action.");
     return;
   }
@@ -481,6 +654,12 @@ static void handleDecryptedCommand(const char* plainJson) {
   // Record command BEFORE activating relay so it can NEVER execute twice.
   g_replayGuard.record(cmdId, sessionId, seq);
 
+  // Any manual Power/Force Shutdown/Restart cancels a pending local UPS auto-shutdown.
+  if (g_autoShutdownPending) {
+    g_autoShutdownPending = false;
+    Serial.println("[UPS] Auto-shutdown cancelled (manual command received).");
+  }
+
   strncpy(g_activeCmdId, cmdId, sizeof(g_activeCmdId) - 1);
   g_activeCmdId[sizeof(g_activeCmdId) - 1] = '\0';
   strncpy(g_activeAction, action, sizeof(g_activeAction) - 1);
@@ -488,15 +667,22 @@ static void handleDecryptedCommand(const char* plainJson) {
 
   g_relayActive = true;
   g_relayOffAt = now + durationMs;
-  writeRelayOutput(true);
+  if (isRestart) {
+    writeRestartRelayOutput(true);
+  } else {
+    writeRelayOutput(true);
+  }
   g_telemetryDirty = true;
   g_stateChangeTelemetry = true;
 
   Serial.printf("[RELAY] %s started for %s (%u ms, GPIO%u -> %s)\n",
-                isForceShutdown ? "Force shutdown" : "Pulse",
-                g_activeCmdId, durationMs, RELAY_PIN, RELAY_ACTIVE_HIGH ? "HIGH" : "LOW");
+                isRestart ? "Restart pulse" : (isForceShutdown ? "Force shutdown" : "Pulse"),
+                g_activeCmdId, durationMs,
+                isRestart ? RESTART_RELAY_PIN : RELAY_PIN,
+                (isRestart ? RESTART_RELAY_ACTIVE_HIGH : RELAY_ACTIVE_HIGH) ? "HIGH" : "LOW");
   publishAck(g_activeCmdId, "started",
-             isForceShutdown ? "Relay energized (force shutdown)." : "Relay energized.");
+             isRestart ? "Restart relay energized."
+                       : (isForceShutdown ? "Relay energized (force shutdown)." : "Relay energized."));
 }
 
 static void onMqttConnect(bool sessionPresent) {
@@ -642,10 +828,18 @@ static void ensureMqtt(uint32_t now) {
 }
 
 void setup() {
-  // MUST run first: lock relay pin in OFF state before anything else executes.
+  // MUST run first: lock both relay pins in OFF state before anything else executes.
   writeRelayOutput(false);
   pinMode(RELAY_PIN, OUTPUT);
   writeRelayOutput(false);
+  writeRestartRelayOutput(false);
+  pinMode(RESTART_RELAY_PIN, OUTPUT);
+  writeRestartRelayOutput(false);
+  pinMode(UPS_INPUT_PIN, INPUT_PULLUP);
+  g_upsRawLast = readUpsInputActive();
+  g_upsStableActive = g_upsRawLast;
+  g_upsWaitForIdle = g_upsStableActive;
+  g_upsDebounceAt = millis();
 
   if (USE_STATUS_LED) {
     pinMode(STATUS_LED_PIN, OUTPUT);
@@ -671,10 +865,10 @@ void setup() {
 
   generateBootId();
   g_replayGuard.reset();
-  Serial.printf("[SYS] Device=%s BootId=%s CPU=%uMHz TLS=%s RelayPin=%u ActiveHigh=%d\n",
+  Serial.printf("[SYS] Device=%s BootId=%s CPU=%uMHz TLS=%s PowerPin=%u RestartPin=%u UpsPin=%u ActiveHigh=%d\n",
                 DEVICE_ID, g_bootId, ESP.getCpuFreqMHz(),
                 USE_MQTT_TLS ? "ON(MQTTS)" : "OFF",
-                RELAY_PIN, RELAY_ACTIVE_HIGH ? 1 : 0);
+                RELAY_PIN, RESTART_RELAY_PIN, UPS_INPUT_PIN, RELAY_ACTIVE_HIGH ? 1 : 0);
 
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
@@ -741,6 +935,10 @@ void loop() {
 
   // Sample LDR sensor & debounce PC power LED status.
   updateLdrSensor(now);
+
+  // Decode UPS digital-input pulses (D7) & execute local safe auto-shutdown countdown if armed.
+  handleUpsInput(now);
+  updateAutoShutdown(now);
 
   // Send critical state changes immediately (QoS 2); rate-limit normal/delta telemetry to 1 Hz (QoS 1).
   if (g_mqtt.connected()) {

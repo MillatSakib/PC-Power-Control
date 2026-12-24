@@ -18,9 +18,19 @@ Native Kotlin + Jetpack Compose Android client (`com.kovence.powercontrol`) for 
 - **Environment-driven Configuration**: Reads `API_BASE_URL`, `APP_PAYLOAD_KEY_HEX`, `APP_KEY_ID`, and `DEFAULT_DEVICE_ID` from OS env vars, `AndroidAPP/.env`, or `local.properties` into `BuildConfig` (never hardcoded in Kotlin).
 - **Mandatory AES-256-GCM Encryption**: Every REST request/response and WebSocket frame is AES-256-GCM encrypted with method/path/channel AAD binding, timestamps, nonces, and per-session 256-bit keys.
 - **Persistent 30-Day Rolling JWT Login**: Stored encrypted via Android Keystore (`AES/GCM/NoPadding`). Login screen stays clean with zero exposed URL, crypto, or protocol metadata.
-- **Power Pulse & Force Shutdown**:
-  - **`Power Pulse` mode**: Single tap triggers `500 ms`, `600 ms` (default), or `700 ms`. Always shows a color-matched amber warning dialog (`Pulse Anyway` / quiet `Cancel`) whenever **`PC is ON`**, regardless of the `Confirm before press` toggle.
-  - **`Force Shutdown` mode**: Press and hold for **`4s`**, **`6s`** (default), or **`8s`**. A circular red progress ring fills smoothly around the button with haptic feedback; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and displays a completion **Toast**.
+- **Power, Restart & Force Shutdown (3 Tabs)**:
+  - **`Power` mode**: Single tap triggers `500 ms`, `600 ms` (default), or `700 ms`. Always shows a color-matched amber warning dialog (`Pulse Anyway` / quiet `Cancel`) whenever **`PC is ON`**.
+  - **`Restart` mode** (`500 / 600 / 700 ms`, shares relay mutex & `2s` cooldown):
+    - **PC ON**: Hold `5s` (amber fill ring) → opens confirm dialog → sends `RESTART`.
+    - **PC OFF**: Tap → warning dialog → confirm → unlocks dedicated `5s` hold-to-fill Restart button.
+  - **`Force SD` mode**: Press and hold for **`4s`**, **`6s`** (default), or **`8s`**. Circular red progress ring fills smoothly with haptic feedback; releasing early cancels immediately, and 100% sends one idempotent `FORCE_SHUTDOWN` command + completion **Toast**.
+- **Always-On UPS & Power Call Alerts** (self-hosted, no Firebase):
+  - Dashboard **`UPS & Power Call Alerts`** toggle (synced to `Backend/data/preferences.json` + local cache for reboot auto-start).
+  - Persistent `PowerMonitorService` (`foregroundServiceType="specialUse"`) + `BootReceiver` (`BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`) + `AlarmManager` watchdog (`15 min`, `3s` on task swipe).
+  - Full-screen `IncomingAlertActivity` rings phone's default ringtone (`USAGE_NOTIFICATION_RINGTONE`, respects Silent/Vibrate) up to `60s`. **Answer** plays matching voice MP3 from **`res/raw/`** once (`electricity_disconnect.mp3`, `charge_finish_voice.mp3`, `pc_off_voice.mp3`) and auto-closes; **Decline** stops; **60s Missed** posts a persistent missed-alert notification with exact event details & AM/PM time.
+  - Includes **`Test Alert Call`** buttons (`Outage` / `Low Batt` / `PC Off`) inside **`Config Controller`**.
+  - UI strictly abstracts hardware as **`Controller`** (never exposes microcontroller name).
+  - Rollover-safe uptime formatter (`s`, `m`, `h`, `d`, `mo`, `y`).
 - **Clean, Zero-Jank Telemetry UX**:
   - Shows **`Syncing...` / `Loading...`** on cold launch until the first real server snapshot arrives (never falsely flashes `NodeMCU Offline`).
   - Decluttered dashboard (no protocol badge/footer jargon), 12-hour **AM/PM** timestamps (`ThreadLocal<SimpleDateFormat>`), cached WebSocket session key, and draw-phase `PulsingDot` / `ForceShutdownRing` animations.

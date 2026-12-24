@@ -19,9 +19,19 @@ flowchart LR
 ```
 
 ## Key Features
-- **Single-Shot Power Pulse**: `500 ms`, `600 ms` (default), or `700 ms` — strictly clamped on both backend and NodeMCU.
-- **Always-Confirm When PC is ON**: Even if `Confirm before press` is toggled OFF, tapping Power Pulse while `PC is ON` always opens a warning dialog with a color-matched amber **`Pulse Anyway`** button and quiet `Cancel`.
-- **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force Shutdown`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and shows a completion **Toast**.
+- **Single-Shot Power Pulse**: `500 ms`, `600 ms` (default), or `700 ms` — strictly clamped on both backend and Controller.
+- **PC Restart (`500–700 ms`, Mixed ON/OFF Guard)**: Dedicated **`Restart`** tab driving **`D6` (`GPIO12`)** (same Active-LOW relay type → `RESET_SW`, shares mutex & `2s` cooldown with Power Relay).
+  - **PC ON**: Hold `5s` (circular amber fill ring) → opens confirmation dialog → confirms restart.
+  - **PC OFF**: Tap → warning dialog → confirm → unlocks `5s` hold-to-fill Restart button.
+- **Force Shutdown (Hold-to-Confirm)**: Dedicated **`Force SD`** mode with **`4s`**, **`6s`** (default), or **`8s`** options. Press and hold while the circular red progress ring fills; releasing early cancels immediately, and reaching 100% sends one idempotent `FORCE_SHUTDOWN` command and shows a completion **Toast**.
+- **UPS & Power Call Alerts (Always-On Self-Hosted Service)**:
+  - Toggle **`UPS & Power Call Alerts`** on the Dashboard (synced in `Backend/data/preferences.json` + local cache for reboot auto-start).
+  - Persistent `ForegroundService` (`specialUse`) + `BootReceiver` + `AlarmManager` watchdog listens on encrypted WebSocket without Firebase.
+  - Rings phone's **default ringtone** (up to `60s`, respects Silent/Vibrate) with full-screen call UI on `POWER_OUTAGE` (`electricity_disconnect.mp3`), `BATTERY_LOW` (`charge_finish_voice.mp3`), or unexpected `PC_OFF` (`pc_off_voice.mp3`, suppressed for `2 min` after manual actions).
+  - **Answer** stops ringtone, plays voice once, and auto-closes; **Decline** stops; **60s Missed** posts a persistent missed-alert notification with exact event details & AM/PM timestamp.
+  - Includes **`Test Alert Call`** buttons inside **`Config Controller`** (`POST /api/device/ups/simulate`).
+- **Rollover-Safe Uptime**: 64-bit millisecond accumulator on Controller (immune to 49.7-day `millis()` wrap) formatted as `s`, `m`, `h`, `d`, `mo`, and `y` in the Android app.
+- **UPS Digital Input & Offline Safe Auto-Shutdown (`D7` / `GPIO13`)**: 3.3V-safe `INPUT_PULLUP` debounced pulse decoder (`10s ± 500ms` = `POWER_OUTAGE`, `2s ± 500ms` = `BATTERY_LOW`, `60s` cooldown). On `BATTERY_LOW`, if the PC is `ON`, the Controller runs a **local 2-minute countdown** (works even if Wi-Fi/VPS is down!) and triggers a graceful `600 ms` Power Pulse (auto-cancelled if PC turns OFF or any manual command runs).
 - **Clean, Zero-Jank UI**: Minimal login screen (no exposed URL/crypto details), decluttered dashboard (no badge/footer jargon), `Syncing...` initial loading state (no false `NodeMCU Offline` flash), 12-hour **AM/PM** timestamps, and draw-phase `PulsingDot` / `ForceShutdownRing` animations (`0` idle recompositions/sec).
 - **Wi-Fi & Hotspot Provisioning (`LittleFS` + SoftAP)**:
   - **Smart Auto-AP + On-Demand Hotspot** (`192.168.4.1`, WPA2-PSK, `max_connection=1`): turns ON automatically if router Wi-Fi drops (`> 15s`), on demand for `10 min` from the Dashboard, or by holding **`FLASH` (`D3`)** / external **`D5–G`** push switch for `2s`.

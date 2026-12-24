@@ -21,7 +21,8 @@ class RealtimeClient(
     private val onStateSnapshot: (DeviceState, List<CommandRecord>?) -> Unit,
     private val onCommandUpdated: (CommandRecord) -> Unit,
     private val onPreferencesUpdated: (UserPreferences) -> Unit,
-    private val onSessionExpired: () -> Unit
+    private val onSessionExpired: () -> Unit,
+    private val onUpsAlert: (UpsAlert) -> Unit = {}
 ) {
     private val lock = Any()
     private var connectionGeneration = 0L
@@ -220,6 +221,10 @@ class RealtimeClient(
                     "preferences_update" -> {
                         val prefsObj = decrypted.optJSONObject("preferences") ?: return
                         onPreferencesUpdated(UserPreferences.fromJson(prefsObj))
+                    }
+                    "ups_alert" -> {
+                        val alertObj = decrypted.optJSONObject("alert") ?: return
+                        onUpsAlert(UpsAlert.fromJson(alertObj))
                     }
                 }
             }

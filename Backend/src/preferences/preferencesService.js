@@ -6,7 +6,7 @@ export class PreferencesService extends EventEmitter {
   constructor(config) {
     super();
     this.config = config;
-    /** @type {Map<string, { pulseDurationMs: number, forceShutdownDurationMs: number, safetyConfirmEnabled: boolean, updatedAt: number }>} */
+    /** @type {Map<string, { pulseDurationMs: number, restartDurationMs: number, forceShutdownDurationMs: number, safetyConfirmEnabled: boolean, upsAlertsEnabled: boolean, updatedAt: number }>} */
     this.prefsByUser = new Map();
     this._load();
   }
@@ -14,8 +14,10 @@ export class PreferencesService extends EventEmitter {
   _defaultPreferences() {
     return {
       pulseDurationMs: this.config.relay.defaultDurationMs,
+      restartDurationMs: this.config.relay.defaultDurationMs,
       forceShutdownDurationMs: this.config.relay.forceShutdownDefaultMs ?? 6000,
       safetyConfirmEnabled: false,
+      upsAlertsEnabled: false,
       updatedAt: 0,
     };
   }
@@ -35,6 +37,14 @@ export class PreferencesService extends EventEmitter {
       }
     }
 
+    let restartDurationMs = base.restartDurationMs;
+    if (raw?.restartDurationMs !== undefined) {
+      const parsed = Number(raw.restartDurationMs);
+      if (Number.isFinite(parsed)) {
+        restartDurationMs = Math.max(minDurationMs, Math.min(maxDurationMs, Math.round(parsed)));
+      }
+    }
+
     let forceShutdownDurationMs = base.forceShutdownDurationMs;
     if (raw?.forceShutdownDurationMs !== undefined) {
       const parsed = Number(raw.forceShutdownDurationMs);
@@ -51,8 +61,13 @@ export class PreferencesService extends EventEmitter {
       safetyConfirmEnabled = raw.safetyConfirmEnabled;
     }
 
+    let upsAlertsEnabled = base.upsAlertsEnabled;
+    if (typeof raw?.upsAlertsEnabled === 'boolean') {
+      upsAlertsEnabled = raw.upsAlertsEnabled;
+    }
+
     const updatedAt = Number.isFinite(raw?.updatedAt) ? Number(raw.updatedAt) : base.updatedAt;
-    return { pulseDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, updatedAt };
+    return { pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled, updatedAt };
   }
 
   _load() {
@@ -97,8 +112,10 @@ export class PreferencesService extends EventEmitter {
     const next = this._normalize(
       {
         pulseDurationMs: patch.pulseDurationMs,
+        restartDurationMs: patch.restartDurationMs,
         forceShutdownDurationMs: patch.forceShutdownDurationMs,
         safetyConfirmEnabled: patch.safetyConfirmEnabled,
+        upsAlertsEnabled: patch.upsAlertsEnabled,
         updatedAt: Date.now(),
       },
       current

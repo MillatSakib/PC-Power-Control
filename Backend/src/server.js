@@ -309,8 +309,10 @@ export function createBackendApp(config, deps = {}) {
   app.put('/api/preferences', requireSessionEncrypted, (req, res) => {
     const updated = preferencesService.update(req.session.username, {
       pulseDurationMs: req.decryptedBody.pulseDurationMs,
+      restartDurationMs: req.decryptedBody.restartDurationMs,
       forceShutdownDurationMs: req.decryptedBody.forceShutdownDurationMs,
       safetyConfirmEnabled: req.decryptedBody.safetyConfirmEnabled,
+      upsAlertsEnabled: req.decryptedBody.upsAlertsEnabled,
     });
     return sendEncrypted(
       res,
@@ -355,6 +357,70 @@ export function createBackendApp(config, deps = {}) {
         command: result.command,
         state: deviceService.getSnapshot(),
       },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
+  app.post('/api/device/restart', requireSessionEncrypted, async (req, res) => {
+    const result = await deviceService.triggerRestart({
+      username: req.session.username,
+      idempotencyKey: req.decryptedBody.idempotencyKey,
+      durationMs: req.decryptedBody.durationMs,
+      publishCommand,
+    });
+
+    if (!result.ok) {
+      return sendEncrypted(
+        res,
+        req,
+        result.status,
+        {
+          error: result.code,
+          message: result.message,
+          retryAfterMs: result.retryAfterMs,
+          state: deviceService.getSnapshot(),
+        },
+        req.session.sessionKey,
+        req.session.sessionId
+      );
+    }
+
+    return sendEncrypted(
+      res,
+      req,
+      result.deduplicated ? 200 : 202,
+      {
+        deduplicated: result.deduplicated,
+        command: result.command,
+        state: deviceService.getSnapshot(),
+      },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
+  app.post('/api/device/ups/simulate', requireSessionEncrypted, (req, res) => {
+    const result = deviceService.emitUpsAlert(req.decryptedBody.event, {
+      simulated: true,
+      username: req.session.username,
+      pulseMs: req.decryptedBody.pulseMs,
+    });
+    if (!result.ok) {
+      return sendEncrypted(
+        res,
+        req,
+        result.status,
+        { error: result.code, message: result.message },
+        req.session.sessionKey,
+        req.session.sessionId
+      );
+    }
+    return sendEncrypted(
+      res,
+      req,
+      200,
+      { alert: result.alert },
       req.session.sessionKey,
       req.session.sessionId
     );

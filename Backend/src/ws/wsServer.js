@@ -41,9 +41,33 @@ export class RealtimeWsServer {
         );
       }
     };
+    this._onUpsAlert = (alert) => {
+      for (const ws of this.clients) {
+        if (!ws.sessionId || !ws.sessionKey) continue;
+        const activeSession = this.authService.getSessionById(ws.sessionId);
+        if (!activeSession) {
+          ws.close(4401, 'Session expired');
+          this.clients.delete(ws);
+          continue;
+        }
+        const prefs = this.preferencesService ? this.preferencesService.get(ws.username) : null;
+        const shouldSend = alert.simulated
+          ? (!alert.username || ws.username === alert.username)
+          : Boolean(prefs?.upsAlertsEnabled);
+        if (!shouldSend) continue;
+        this._sendEncrypted(
+          ws,
+          { type: 'ups_alert', alert, ts: Date.now() },
+          ws.sessionKey,
+          ws.sessionId,
+          'msg'
+        );
+      }
+    };
 
     this.deviceService.on('state_change', this._onStateChange);
     this.deviceService.on('command_update', this._onCommandUpdate);
+    this.deviceService.on('ups_alert', this._onUpsAlert);
     this.preferencesService?.on('preferences_change', this._onPreferencesChange);
 
     this.pingTimer = setInterval(() => {
@@ -259,6 +283,7 @@ export class RealtimeWsServer {
     clearInterval(this.pingTimer);
     this.deviceService.off('state_change', this._onStateChange);
     this.deviceService.off('command_update', this._onCommandUpdate);
+    this.deviceService.off('ups_alert', this._onUpsAlert);
     this.preferencesService?.off('preferences_change', this._onPreferencesChange);
     for (const ws of this.clients) {
       ws.close(1001, 'Server shutting down');

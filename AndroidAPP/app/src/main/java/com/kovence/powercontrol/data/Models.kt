@@ -35,16 +35,42 @@ data class AuthSession(
 
 data class UserPreferences(
     val pulseDurationMs: Int = 600,
+    val restartDurationMs: Int = 600,
     val forceShutdownDurationMs: Int = 6000,
     val safetyConfirmEnabled: Boolean = false,
+    val upsAlertsEnabled: Boolean = false,
     val updatedAt: Long = 0L
 ) {
     companion object {
         fun fromJson(json: JSONObject): UserPreferences = UserPreferences(
             pulseDurationMs = json.optInt("pulseDurationMs", 600).coerceIn(500, 700),
+            restartDurationMs = json.optInt("restartDurationMs", 600).coerceIn(500, 700),
             forceShutdownDurationMs = json.optInt("forceShutdownDurationMs", 6000).coerceIn(4000, 8000),
             safetyConfirmEnabled = json.optBoolean("safetyConfirmEnabled", false),
+            upsAlertsEnabled = json.optBoolean("upsAlertsEnabled", false),
             updatedAt = json.optLong("updatedAt", 0L)
+        )
+    }
+}
+
+data class UpsAlert(
+    val id: String,
+    val event: String,
+    val label: String,
+    val detail: String,
+    val pulseMs: Int? = null,
+    val simulated: Boolean = false,
+    val ts: Long = System.currentTimeMillis()
+) {
+    companion object {
+        fun fromJson(json: JSONObject): UpsAlert = UpsAlert(
+            id = json.optString("id", "u_${System.currentTimeMillis()}"),
+            event = json.optString("event", "POWER_OUTAGE").uppercase(),
+            label = json.optString("label", "Power Alert"),
+            detail = json.optString("detail", "Check your PC and UPS immediately."),
+            pulseMs = if (json.isNull("pulseMs")) null else json.optInt("pulseMs"),
+            simulated = json.optBoolean("simulated", false),
+            ts = json.optLong("ts", System.currentTimeMillis())
         )
     }
 }
@@ -96,6 +122,7 @@ data class DeviceState(
     val ntpSynced: Boolean = false,
     val apActive: Boolean = false,
     val apSec: Int = 0,
+    val autoShutdownSec: Int = 0,
     val rssi: Int? = null,
     val uptimeSec: Long? = null,
     val freeHeap: Long? = null,
@@ -126,6 +153,7 @@ data class DeviceState(
             ntpSynced = json.optBoolean("ntpSynced", false),
             apActive = json.optBoolean("apActive", false),
             apSec = json.optInt("apSec", 0).coerceAtLeast(0),
+            autoShutdownSec = json.optInt("autoShutdownSec", 0).coerceAtLeast(0),
             rssi = if (json.isNull("rssi")) null else json.optInt("rssi"),
             uptimeSec = if (json.isNull("uptimeSec")) null else json.optLong("uptimeSec"),
             freeHeap = if (json.isNull("freeHeap")) null else json.optLong("freeHeap"),

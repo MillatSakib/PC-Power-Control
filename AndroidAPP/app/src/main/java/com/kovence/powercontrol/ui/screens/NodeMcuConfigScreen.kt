@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Router
@@ -93,6 +94,7 @@ fun NodeMcuConfigScreen(
     isEmbedded: Boolean = false,
     onBack: (() -> Unit)? = null,
     onRemoteHotspotAction: ((String) -> Unit)? = null,
+    onSimulateUpsAlert: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -889,6 +891,73 @@ fun NodeMcuConfigScreen(
                         Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(if (isResettingAp) "Resetting..." else "Reset Default", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // Test Alert Call Card (logged-in only)
+        if (!isEmbedded && onSimulateUpsAlert != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceCard,
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Test Alert Call",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    Text(
+                        text = "Triggers the full-screen incoming call alert and voice message to verify ringtone, lock-screen wake, and audio playback.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSimulateUpsAlert("POWER_OUTAGE") },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentRed),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Outage", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onSimulateUpsAlert("BATTERY_LOW") },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentAmber),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Low Batt", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = { onSimulateUpsAlert("PC_OFF") },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, AccentBlueBright.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentBlueBright),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("PC Off", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

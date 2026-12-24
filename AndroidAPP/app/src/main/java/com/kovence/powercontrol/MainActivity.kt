@@ -1,8 +1,13 @@
 package com.kovence.powercontrol
 
+import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -44,6 +49,37 @@ class MainActivity : ComponentActivity() {
                 viewModel.onForeground()
             }
         }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* Handled softly */ }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } else {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +132,7 @@ class MainActivity : ComponentActivity() {
                                 isEmbedded = false,
                                 onBack = { showNodeMcuConfig = false },
                                 onRemoteHotspotAction = viewModel::triggerHotspotAction,
+                                onSimulateUpsAlert = viewModel::simulateUpsAlert,
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
@@ -103,10 +140,17 @@ class MainActivity : ComponentActivity() {
                             DashboardScreen(
                                 uiState = uiState,
                                 onPowerPress = viewModel::triggerPowerPulse,
+                                onRestartPress = viewModel::triggerRestart,
                                 onForceShutdown = viewModel::triggerForceShutdown,
                                 onSelectDuration = viewModel::selectDuration,
+                                onSelectRestartDuration = viewModel::selectRestartDuration,
                                 onSelectForceShutdownDuration = viewModel::selectForceShutdownDuration,
                                 onToggleSafetyConfirm = viewModel::setSafetyConfirm,
+                                onToggleUpsAlerts = { enabled ->
+                                    if (enabled) requestNotificationPermissionIfNeeded()
+                                    viewModel.setUpsAlertsEnabled(enabled)
+                                },
+                                onOpenBatterySettings = { openBatteryOptimizationSettings() },
                                 onRefresh = viewModel::refreshState,
                                 onOpenConfig = { showNodeMcuConfig = true },
                                 onLogout = viewModel::logout,

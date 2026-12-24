@@ -194,14 +194,18 @@ class ApiClient(
     suspend fun updatePreferences(
         session: AuthSession,
         pulseDurationMs: Int? = null,
+        restartDurationMs: Int? = null,
         forceShutdownDurationMs: Int? = null,
-        safetyConfirmEnabled: Boolean? = null
+        safetyConfirmEnabled: Boolean? = null,
+        upsAlertsEnabled: Boolean? = null
     ): ApiResult<UserPreferences> {
         val path = "/api/preferences"
         val payload = JSONObject().apply {
             if (pulseDurationMs != null) put("pulseDurationMs", pulseDurationMs.coerceIn(500, 700))
+            if (restartDurationMs != null) put("restartDurationMs", restartDurationMs.coerceIn(500, 700))
             if (forceShutdownDurationMs != null) put("forceShutdownDurationMs", forceShutdownDurationMs.coerceIn(4000, 8000))
             if (safetyConfirmEnabled != null) put("safetyConfirmEnabled", safetyConfirmEnabled)
+            if (upsAlertsEnabled != null) put("upsAlertsEnabled", upsAlertsEnabled)
         }
         val result = executeEncryptedPut(
             path = path,
@@ -247,6 +251,62 @@ class ApiClient(
                         state = DeviceState.fromJson(json.getJSONObject("state"))
                     )
                 )
+            }
+        }
+    }
+
+    suspend fun triggerRestart(
+        session: AuthSession,
+        idempotencyKey: String,
+        durationMs: Int
+    ): ApiResult<PowerTriggerResult> {
+        val path = "/api/device/restart"
+        val payload = JSONObject().apply {
+            put("idempotencyKey", idempotencyKey)
+            put("durationMs", durationMs.coerceIn(500, 700))
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                ApiResult.Success(
+                    PowerTriggerResult(
+                        deduplicated = json.optBoolean("deduplicated", false),
+                        command = CommandRecord.fromJson(json.getJSONObject("command")),
+                        state = DeviceState.fromJson(json.getJSONObject("state"))
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun simulateUpsAlert(
+        session: AuthSession,
+        event: String
+    ): ApiResult<UpsAlert> {
+        val path = "/api/device/ups/simulate"
+        val payload = JSONObject().apply {
+            put("event", event)
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val alertJson = result.data.optJSONObject("alert") ?: JSONObject()
+                ApiResult.Success(UpsAlert.fromJson(alertJson))
             }
         }
     }

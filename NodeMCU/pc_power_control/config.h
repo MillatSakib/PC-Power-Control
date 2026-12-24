@@ -8,15 +8,35 @@
 // Safe boot pin: GPIO4 (D2, Right Pin 3 on HW-625) stays high-impedance at reset.
 // (Switched from D1/GPIO5 to isolate stuck-HIGH issue on D1.)
 // AVOID D0 (GPIO16), D3 (GPIO0), D4 (GPIO2), D8 (GPIO15) for relay control.
-constexpr uint8_t RELAY_PIN = D2;  // GPIO4
+constexpr uint8_t RELAY_PIN = D2;  // GPIO4 (Power / Force Shutdown relay -> PWR_SW)
+
+// Restart relay uses the same relay type (Active-LOW by default) on a safe boot pin.
+// D6 (GPIO12, Right Pin 9 on HW-625) stays high-impedance at boot with no strapping conflicts.
+constexpr uint8_t RESTART_RELAY_PIN = D6;  // GPIO12 (Restart relay -> RESET_SW)
+
+// 3.3V-safe UPS digital input (NEVER connect 5V/12V directly to ESP8266 GPIO!).
+// Wire via optocoupler, voltage divider, or dry-contact relay to GND (INPUT_PULLUP).
+// Pulse contract (with +-500ms tolerance):
+//   10s +- 500ms pulse -> POWER_OUTAGE
+//    2s +- 500ms pulse -> BATTERY_LOW (triggers graceful auto-shutdown after 2 min if PC is ON)
+constexpr uint8_t UPS_INPUT_PIN = D7;  // GPIO13 (Right Pin 10 on HW-625)
+constexpr bool UPS_INPUT_ACTIVE_HIGH = false;  // false = active-LOW (INPUT_PULLUP / optocoupler to GND)
+constexpr uint32_t UPS_DEBOUNCE_MS = 50UL;
+constexpr uint32_t UPS_OUTAGE_PULSE_MS = 10000UL;
+constexpr uint32_t UPS_LOW_BATT_PULSE_MS = 2000UL;
+constexpr uint32_t UPS_PULSE_TOLERANCE_MS = 500UL;
+constexpr uint32_t UPS_EVENT_COOLDOWN_MS = 60000UL;
+constexpr bool USE_UPS_AUTO_SHUTDOWN = true;
+constexpr uint32_t UPS_LOW_BATT_AUTO_SHUTDOWN_MS = 120000UL;  // 2 min grace before graceful Power Pulse
 
 // ESP8266 has a single 10-bit ADC pin: A0 (0..1023).
 constexpr uint8_t LDR_PIN = A0;
 
 // Active-LOW relay module (typical 5V SRD-05VDC-SL-C boards):
 // idle = HIGH (relay OFF), active pulse = LOW for 500-700 ms (relay ON), then HIGH.
-// If your relay board is active-HIGH, change this to true.
+// Applies to both Power (D2) and Restart (D6) relays.
 constexpr bool RELAY_ACTIVE_HIGH = false;
+constexpr bool RESTART_RELAY_ACTIVE_HIGH = RELAY_ACTIVE_HIGH;
 
 // Optional onboard status LED (built-in LED on NodeMCU is active-LOW on D4).
 // Periodic heartbeat cycle: stays OFF for 1 minute, turns ON for 5 seconds, repeats.
@@ -88,7 +108,7 @@ constexpr uint16_t MQTT_KEEPALIVE_SEC = 10;
 constexpr uint8_t MQTT_QOS_RELIABLE = 2;   // QoS 2: commands, ACKs, status/LWT, state changes
 constexpr uint8_t MQTT_QOS_HEARTBEAT = 1;  // QoS 1: periodic 1s telemetry (low broker overhead)
 
-constexpr size_t MAX_MQTT_PAYLOAD_LEN = 640;
+constexpr size_t MAX_MQTT_PAYLOAD_LEN = 704;
 constexpr size_t MAX_CMD_ID_HISTORY = 32;
 constexpr size_t MAX_SESSION_HISTORY = 8;
 constexpr int64_t MAX_CLOCK_FUTURE_SKEW_SEC = 10;

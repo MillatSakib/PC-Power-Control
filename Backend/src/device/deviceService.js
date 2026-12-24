@@ -4,6 +4,25 @@ import EventEmitter from 'node:events';
 const MAX_COMMAND_HISTORY = 30;
 const MAX_IDEMPOTENCY_CACHE = 500;
 const TERMINAL_STATES = new Set(['completed', 'rejected', 'expired', 'duplicate', 'busy', 'timeout', 'failed']);
+const PC_OFF_MANUAL_GRACE_MS = 2 * 60 * 1000;
+const UPS_ALERT_DEDUP_MS = 60 * 1000;
+const UPS_ALERT_META = {
+  POWER_OUTAGE: {
+    label: 'Electricity Disconnected',
+    detail: 'Mains power lost — UPS switched to battery.',
+    defaultPulseMs: 10000,
+  },
+  BATTERY_LOW: {
+    label: 'UPS Battery Low',
+    detail: 'UPS charge is critically low — save your work immediately.',
+    defaultPulseMs: 2000,
+  },
+  PC_OFF: {
+    label: 'PC Turned OFF',
+    detail: 'PC power LED switched from ON to OFF unexpectedly.',
+    defaultPulseMs: null,
+  },
+};
 
 export class DeviceService extends EventEmitter {
   constructor(config) {
@@ -23,6 +42,7 @@ export class DeviceService extends EventEmitter {
       ntpSynced: false,
       apActive: false,
       apSec: 0,
+      autoShutdownSec: 0,
       rssi: null,
       uptimeSec: null,
       freeHeap: null,
@@ -43,6 +63,10 @@ export class DeviceService extends EventEmitter {
     this.commandIdByIdempotencyKey = new Map();
     /** @type {Map<string, NodeJS.Timeout>} */
     this.ackTimers = new Map();
+    /** @type {number} */
+    this.pcOffSuppressUntil = 0;
+    /** @type {Map<string, number>} */
+    this.lastUpsAlertAt = new Map();
 
     // Intelligent heartbeat watchdog: detects silent unplug/Wi-Fi loss within ~3s instead of waiting for LWT.
     this.heartbeatTimeoutMs = config.heartbeat?.timeoutMs ?? 3000;
@@ -94,6 +118,7 @@ export class DeviceService extends EventEmitter {
       this.state.freeHeap !== null ||
       this.state.ntpSynced ||
       this.state.apActive ||
+      this.state.autoShutdownSec > 0 ||
       this.state.relayActive;
 
     this.state.online = false;
@@ -104,6 +129,7 @@ export class DeviceService extends EventEmitter {
     this.state.ntpSynced = false;
     this.state.apActive = false;
     this.state.apSec = 0;
+    this.state.autoShutdownSec = 0;
     this.state.rssi = null;
     this.state.uptimeSec = null;
     this.state.freeHeap = null;
@@ -167,8 +193,37 @@ export class DeviceService extends EventEmitter {
     }
   }
 
+  emitUpsAlert(event, { pulseMs = null, simulated = false, username = null } = {}) {
+    const normalized = String(event || '').toUpperCase();
+    const meta = UPS_ALERT_META[normalized];
+    if (!meta) {
+      return { ok: false, status: 400, code: 'INVALID_ALERT_EVENT', message: 'Event must be POWER_OUTAGE, BATTERY_LOW, or PC_OFF.' };
+    }
+    const now = Date.now();
+    if (!simulated) {
+      const prevAt = this.lastUpsAlertAt.get(normalized) || 0;
+      if (now - prevAt < UPS_ALERT_DEDUP_MS) {
+        return { ok: true, deduplicated: true };
+      }
+      this.lastUpsAlertAt.set(normalized, now);
+    }
+    const alert = {
+      id: `u_${crypto.randomBytes(8).toString('hex')}`,
+      event: normalized,
+      label: meta.label,
+      detail: meta.detail,
+      pulseMs: Number.isFinite(pulseMs) ? Math.round(pulseMs) : meta.defaultPulseMs,
+      simulated: Boolean(simulated),
+      username: username || null,
+      ts: now,
+    };
+    this.emit('ups_alert', alert);
+    return { ok: true, deduplicated: false, alert };
+  }
+
   handleDeviceTelemetry(payload) {
     const now = Date.now();
+    const prevPcState = this.state.pcState;
     this.state.online = true;
     this.state.offlineReason = null;
     this.state.lastSeenAt = now;
@@ -204,6 +259,9 @@ export class DeviceService extends EventEmitter {
     if (Number.isFinite(payload?.apSec)) {
       this.state.apSec = Math.max(0, Math.floor(payload.apSec));
     }
+    if (Number.isFinite(payload?.autoShutdownSec)) {
+      this.state.autoShutdownSec = Math.max(0, Math.floor(payload.autoShutdownSec));
+    }
     if (Number.isFinite(payload?.rssi)) {
       this.state.rssi = Math.round(payload.rssi);
     }
@@ -215,6 +273,24 @@ export class DeviceService extends EventEmitter {
     }
 
     this._emitState();
+
+    // Forward Controller UPS digital-input alert flags (10s -> POWER_OUTAGE, 2s -> BATTERY_LOW).
+    // Check AUTO_SHUTDOWN BEFORE ON->OFF transition so same-packet shutdown never emits false PC_OFF.
+    if (typeof payload?.upsEvent === 'string' && payload.upsEvent.trim().length > 0) {
+      const evt = payload.upsEvent.trim().toUpperCase();
+      if (evt === 'AUTO_SHUTDOWN') {
+        this.pcOffSuppressUntil = now + PC_OFF_MANUAL_GRACE_MS;
+      } else {
+        this.emitUpsAlert(evt, {
+          pulseMs: Number.isFinite(payload?.upsPulseMs) ? Number(payload.upsPulseMs) : null,
+        });
+      }
+    }
+
+    // Auto-alert if PC unexpectedly drops from ON -> OFF outside manual/auto-shutdown grace window.
+    if (prevPcState === 'ON' && this.state.pcState === 'OFF' && now >= this.pcOffSuppressUntil) {
+      this.emitUpsAlert('PC_OFF');
+    }
   }
 
   handleDeviceAck(payload) {
@@ -240,7 +316,7 @@ export class DeviceService extends EventEmitter {
     if (TERMINAL_STATES.has(ackStatus)) {
       this.state.lastSeenAt = now;
       this.state.online = true;
-      if (record.action === 'POWER_PULSE' || record.action === 'FORCE_SHUTDOWN') {
+      if (record.action === 'POWER_PULSE' || record.action === 'FORCE_SHUTDOWN' || record.action === 'RESTART') {
         this.state.relayActive = false;
       }
       this._finalizeCommand(commandId, ackStatus, message || record.error);
@@ -314,11 +390,24 @@ export class DeviceService extends EventEmitter {
   }
 
   /**
+   * Triggers a single, idempotent, exactly-once restart relay command (500-700 ms).
+   */
+  async triggerRestart({ username, idempotencyKey, durationMs, publishCommand }) {
+    return this.triggerPowerCommand({
+      username,
+      idempotencyKey,
+      action: 'RESTART',
+      durationMs,
+      publishCommand,
+    });
+  }
+
+  /**
    * Triggers a single, idempotent, exactly-once relay command via the provided publish callback.
    */
   async triggerPowerCommand({ username, idempotencyKey, action = 'POWER_PULSE', durationMs, publishCommand }) {
     const now = Date.now();
-    if (action !== 'POWER_PULSE' && action !== 'FORCE_SHUTDOWN') {
+    if (action !== 'POWER_PULSE' && action !== 'FORCE_SHUTDOWN' && action !== 'RESTART') {
       return {
         ok: false,
         status: 400,
@@ -420,9 +509,10 @@ export class DeviceService extends EventEmitter {
       seq: this.commandSeq,
     };
 
-    // Reserve lock and idempotency slot BEFORE async publish to prevent concurrent double-fires.
+    // Reserve lock, manual-action PC_OFF grace window, and idempotency slot BEFORE async publish.
     this.state.activeCommandId = cmdId;
     this.state.cooldownUntil = now + clampedDurationMs + this.config.relay.cooldownMs;
+    this.pcOffSuppressUntil = now + PC_OFF_MANUAL_GRACE_MS;
     this.commandsById.set(cmdId, record);
     this.commandIdByIdempotencyKey.set(idempotencyKey, cmdId);
     this.commandHistory.unshift(record);

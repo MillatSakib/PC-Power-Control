@@ -14,6 +14,8 @@ import com.kovence.powercontrol.data.PreferencesStore
 import com.kovence.powercontrol.data.RealtimeClient
 import com.kovence.powercontrol.data.SessionStore
 import com.kovence.powercontrol.data.UserPreferences
+import com.kovence.powercontrol.service.AlertDispatcher
+import com.kovence.powercontrol.service.PowerMonitorService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,8 +43,10 @@ data class MainUiState(
     val deviceState: DeviceState = DeviceState(deviceId = BuildConfig.DEFAULT_DEVICE_ID),
     val commands: List<CommandRecord> = emptyList(),
     val selectedDurationMs: Int = 600,
+    val selectedRestartMs: Int = 600,
     val selectedForceShutdownMs: Int = 6000,
     val safetyConfirmEnabled: Boolean = false,
+    val upsAlertsEnabled: Boolean = false,
     val isSendingPower: Boolean = false,
     val isSendingHotspot: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -74,8 +78,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 configProblem = apiClient.configProblem,
                 apiBaseUrlDisplay = apiClient.baseUrl,
                 selectedDurationMs = cachedPrefs.pulseDurationMs,
+                selectedRestartMs = cachedPrefs.restartDurationMs,
                 selectedForceShutdownMs = cachedPrefs.forceShutdownDurationMs,
-                safetyConfirmEnabled = cachedPrefs.safetyConfirmEnabled
+                safetyConfirmEnabled = cachedPrefs.safetyConfirmEnabled,
+                upsAlertsEnabled = cachedPrefs.upsAlertsEnabled
             )
         }
     )
@@ -104,6 +110,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onPreferencesUpdated = { preferences ->
             applyPreferences(preferences)
         },
+        onUpsAlert = { alert ->
+            AlertDispatcher.dispatch(getApplication(), alert)
+        },
         onSessionExpired = {
             viewModelScope.launch {
                 val refreshed = tryRefreshSession(force = true)
@@ -126,6 +135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             // Immediately rotate refresh JWT on app open so 30-day rolling inactivity window resets.
+            PowerMonitorService.sync(getApplication(), _uiState.value.upsAlertsEnabled)
             resumeWithRefresh()
         } else {
             _uiState.update { it.copy(isBootstrapping = false) }
@@ -214,6 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val session = result.data
                     sessionStore.save(session)
                     lastRefreshedAtMs = System.currentTimeMillis()
+                    PowerMonitorService.sync(getApplication(), _uiState.value.upsAlertsEnabled)
                     _uiState.update {
                         it.copy(
                             isLoggingIn = false,
@@ -235,6 +246,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cooldownJob?.cancel()
         sessionStore.clear()
         preferencesStore.clear()
+        PowerMonitorService.stop(getApplication())
 
         viewModelScope.launch {
             apiClient.logout(session)
@@ -295,13 +307,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value
         val next = UserPreferences(
             pulseDurationMs = clamped,
+            restartDurationMs = current.selectedRestartMs,
             forceShutdownDurationMs = current.selectedForceShutdownMs,
             safetyConfirmEnabled = current.safetyConfirmEnabled,
+            upsAlertsEnabled = current.upsAlertsEnabled,
             updatedAt = System.currentTimeMillis()
         )
         preferencesStore.save(next)
         _uiState.update { it.copy(selectedDurationMs = clamped) }
-        persistPreferencesToServer(pulseDurationMs = clamped, forceShutdownDurationMs = null, safetyConfirmEnabled = null)
+        persistPreferencesToServer(pulseDurationMs = clamped, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = null)
+    }
+
+    fun selectRestartDuration(durationMs: Int) {
+        val clamped = durationMs.coerceIn(500, 700)
+        val current = _uiState.value
+        val next = UserPreferences(
+            pulseDurationMs = current.selectedDurationMs,
+            restartDurationMs = clamped,
+            forceShutdownDurationMs = current.selectedForceShutdownMs,
+            safetyConfirmEnabled = current.safetyConfirmEnabled,
+            upsAlertsEnabled = current.upsAlertsEnabled,
+            updatedAt = System.currentTimeMillis()
+        )
+        preferencesStore.save(next)
+        _uiState.update { it.copy(selectedRestartMs = clamped) }
+        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = clamped, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = null)
     }
 
     fun selectForceShutdownDuration(durationMs: Int) {
@@ -309,54 +339,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value
         val next = UserPreferences(
             pulseDurationMs = current.selectedDurationMs,
+            restartDurationMs = current.selectedRestartMs,
             forceShutdownDurationMs = clamped,
             safetyConfirmEnabled = current.safetyConfirmEnabled,
+            upsAlertsEnabled = current.upsAlertsEnabled,
             updatedAt = System.currentTimeMillis()
         )
         preferencesStore.save(next)
         _uiState.update { it.copy(selectedForceShutdownMs = clamped) }
-        persistPreferencesToServer(pulseDurationMs = null, forceShutdownDurationMs = clamped, safetyConfirmEnabled = null)
+        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = clamped, safetyConfirmEnabled = null, upsAlertsEnabled = null)
     }
 
     fun setSafetyConfirm(enabled: Boolean) {
         val current = _uiState.value
         val next = UserPreferences(
             pulseDurationMs = current.selectedDurationMs,
+            restartDurationMs = current.selectedRestartMs,
             forceShutdownDurationMs = current.selectedForceShutdownMs,
             safetyConfirmEnabled = enabled,
+            upsAlertsEnabled = current.upsAlertsEnabled,
             updatedAt = System.currentTimeMillis()
         )
         preferencesStore.save(next)
         _uiState.update { it.copy(safetyConfirmEnabled = enabled) }
-        persistPreferencesToServer(pulseDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = enabled)
+        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = enabled, upsAlertsEnabled = null)
+    }
+
+    fun setUpsAlertsEnabled(enabled: Boolean) {
+        val current = _uiState.value
+        val next = UserPreferences(
+            pulseDurationMs = current.selectedDurationMs,
+            restartDurationMs = current.selectedRestartMs,
+            forceShutdownDurationMs = current.selectedForceShutdownMs,
+            safetyConfirmEnabled = current.safetyConfirmEnabled,
+            upsAlertsEnabled = enabled,
+            updatedAt = System.currentTimeMillis()
+        )
+        preferencesStore.save(next)
+        _uiState.update { it.copy(upsAlertsEnabled = enabled) }
+        PowerMonitorService.sync(getApplication(), current.session != null && enabled)
+        persistPreferencesToServer(pulseDurationMs = null, restartDurationMs = null, forceShutdownDurationMs = null, safetyConfirmEnabled = null, upsAlertsEnabled = enabled)
     }
 
     private fun applyPreferences(preferences: UserPreferences) {
         preferencesStore.save(preferences)
+        val hasSession = _uiState.value.session != null
         _uiState.update {
             it.copy(
                 selectedDurationMs = preferences.pulseDurationMs,
+                selectedRestartMs = preferences.restartDurationMs,
                 selectedForceShutdownMs = preferences.forceShutdownDurationMs,
-                safetyConfirmEnabled = preferences.safetyConfirmEnabled
+                safetyConfirmEnabled = preferences.safetyConfirmEnabled,
+                upsAlertsEnabled = preferences.upsAlertsEnabled
             )
         }
+        PowerMonitorService.sync(getApplication(), hasSession && preferences.upsAlertsEnabled)
     }
 
     private fun persistPreferencesToServer(
         pulseDurationMs: Int?,
+        restartDurationMs: Int?,
         forceShutdownDurationMs: Int?,
         safetyConfirmEnabled: Boolean?,
+        upsAlertsEnabled: Boolean?,
         allowRefresh: Boolean = true
     ) {
         val session = _uiState.value.session ?: return
         viewModelScope.launch {
-            when (val result = apiClient.updatePreferences(session, pulseDurationMs, forceShutdownDurationMs, safetyConfirmEnabled)) {
+            when (val result = apiClient.updatePreferences(session, pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled)) {
                 is ApiResult.Success -> applyPreferences(result.data)
                 is ApiResult.Failure -> {
                     if (result.statusCode == 401 && allowRefresh) {
                         val refreshed = tryRefreshSession(force = true)
                         if (refreshed != null) {
-                            persistPreferencesToServer(pulseDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, allowRefresh = false)
+                            persistPreferencesToServer(pulseDurationMs, restartDurationMs, forceShutdownDurationMs, safetyConfirmEnabled, upsAlertsEnabled, allowRefresh = false)
                         }
                     } else if (result.statusCode != 401) {
                         _uiState.update {
@@ -438,6 +494,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     applyCommandUpdate(finalResult.data.command)
                     applyDeviceState(finalResult.data.state, null)
+                }
+            }
+        }
+    }
+
+    fun triggerRestart() {
+        val current = _uiState.value
+        val session = current.session ?: return
+        if (!current.canTriggerPower) return
+
+        val idempotencyKey = "and_rst_${UUID.randomUUID()}"
+        val durationMs = current.selectedRestartMs
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSendingPower = true,
+                    bannerMessage = "Sending restart command (${durationMs} ms)...",
+                    bannerIsError = false
+                )
+            }
+
+            val result = apiClient.triggerRestart(session, idempotencyKey, durationMs)
+            val finalResult = if (result is ApiResult.Failure && result.statusCode == 401) {
+                val refreshed = tryRefreshSession(force = true)
+                if (refreshed != null) {
+                    realtimeClient.start(refreshed, forceReconnect = true)
+                    apiClient.triggerRestart(refreshed, idempotencyKey, durationMs)
+                } else {
+                    _uiState.update { it.copy(isSendingPower = false) }
+                    return@launch
+                }
+            } else {
+                result
+            }
+
+            when (finalResult) {
+                is ApiResult.Failure -> {
+                    if (finalResult.statusCode == 401) {
+                        handleSessionExpired(finalResult.message)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSendingPower = false,
+                                bannerMessage = finalResult.message,
+                                bannerIsError = true
+                            )
+                        }
+                        if (finalResult.statusCode == 503 || finalResult.statusCode == 409) {
+                            refreshState()
+                        }
+                    }
+                }
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSendingPower = false,
+                            bannerMessage = if (finalResult.data.deduplicated) {
+                                "Duplicate restart prevented."
+                            } else {
+                                "Restart command sent (${durationMs} ms)..."
+                            },
+                            bannerIsError = false
+                        )
+                    }
+                    applyCommandUpdate(finalResult.data.command)
+                    applyDeviceState(finalResult.data.state, null)
+                }
+            }
+        }
+    }
+
+    fun simulateUpsAlert(event: String) {
+        val current = _uiState.value
+        val session = current.session ?: return
+        viewModelScope.launch {
+            when (val result = apiClient.simulateUpsAlert(session, event)) {
+                is ApiResult.Success -> {
+                    AlertDispatcher.dispatch(getApplication(), result.data)
+                    _toastEvents.tryEmit("Test alert call triggered (${result.data.label})")
+                }
+                is ApiResult.Failure -> {
+                    if (result.statusCode == 401) {
+                        handleSessionExpired(result.message)
+                    } else {
+                        _toastEvents.tryEmit(result.message)
+                    }
                 }
             }
         }
@@ -584,12 +727,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyCommandUpdate(record: CommandRecord) {
         val isForceShutdown = record.action == "FORCE_SHUTDOWN"
+        val isRestart = record.action == "RESTART"
         val isApAction = record.action == "ENABLE_AP" || record.action == "RESET_AP" || record.action == "DISABLE_AP"
         val durationLabel = if (isForceShutdown) "${record.durationMs / 1000}s" else "${record.durationMs} ms"
         if (isForceShutdown && record.status == "completed" && record.cmdId.isNotBlank() &&
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
         ) {
             _toastEvents.tryEmit("Force shutdown completed ($durationLabel)")
+        } else if (isRestart && record.status == "completed" && record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
+        ) {
+            _toastEvents.tryEmit("Restart pulse completed ($durationLabel)")
         } else if (isApAction && record.status == "completed" && record.cmdId.isNotBlank() &&
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
         ) {
@@ -612,8 +760,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val banner = when (record.status) {
                 "relay_active" -> Pair(
-                    if (isForceShutdown) "Force shutdown active — holding switch ($durationLabel)"
-                    else "Relay active — pressing PC power button ($durationLabel)",
+                    when {
+                        isForceShutdown -> "Force shutdown active — holding switch ($durationLabel)"
+                        isRestart -> "Restart active — pulsing reset switch ($durationLabel)"
+                        else -> "Relay active — pressing PC power button ($durationLabel)"
+                    },
                     false
                 )
                 "completed" -> Pair(
@@ -622,6 +773,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "RESET_AP" -> "Hotspot reset to factory default credentials."
                         "DISABLE_AP" -> "Controller hotspot turned off."
                         "FORCE_SHUTDOWN" -> "Force shutdown pulse completed ($durationLabel)."
+                        "RESTART" -> "Restart pulse completed ($durationLabel)."
                         else -> "Power button pulse completed ($durationLabel)."
                     },
                     false
@@ -670,6 +822,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cooldownJob?.cancel()
         sessionStore.clear()
         preferencesStore.clear()
+        PowerMonitorService.stop(getApplication())
         _uiState.update {
             MainUiState(
                 isBootstrapping = false,

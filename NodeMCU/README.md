@@ -1,6 +1,6 @@
 # PC Power Control — NodeMCU ESP8266 Firmware
 
-Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`, default `600 ms`)** and **Force Shutdown (`4–8 s`, default `6 s`)** exactly once per command, reads the PC's power LED via an **LDR sensor**, and communicates over **MQTTS (TLS 1.2/1.3 on port 8883)** with **mandatory AES-256-GCM application-layer encryption**.
+Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`, default `600 ms`)**, **Restart (`500–700 ms`, default `600 ms` on `D6`)**, and **Force Shutdown (`4–8 s`, default `6 s`)** exactly once per command, reads the PC's power LED via an **LDR sensor**, decodes **`D7` (`GPIO13`)** **3.3V-safe UPS digital-input pulses** with **offline 2-minute safe auto-shutdown**, and communicates over **MQTTS (TLS 1.2/1.3 on port 8883)** with **mandatory AES-256-GCM application-layer encryption**.
 
 ## Features
 - **Double-Layer Encryption**:
@@ -11,7 +11,11 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
   - Persistent session (`cleanSession = false`), non-retained commands (`retain = false`), encrypted Last Will (`bootId`-bound).
   - `ReplayGuard` enforces `bootId` match, 32-entry `cmdId` ring buffer, 8-entry `(sessionId, maxSeq)` monotonic tracking, NTP TTL expiry (`15 s`), and `2000 ms` hardware cooldown.
   - Non-blocking `millis()` relay shutoff (wrap-safe) guarantees the relay always returns `LOW` even if Wi-Fi drops mid-pulse.
-- **Safe Boot GPIO**: Uses `D2` (`GPIO4`, Right Pin 3 on `HW-625`) — high-impedance on reset, zero boot glitch *(switched from `D1`/`GPIO5` during hardware testing)*.
+- **Safe Boot GPIOs & Shared Mutex**:
+  - `D2` (`GPIO4`, Right Pin 3) → **Power / Force Shutdown Relay** (`PWR_SW`, Active-LOW).
+  - `D6` (`GPIO12`, Right Pin 9) → **Restart Relay** (`RESET_SW`, **same Active-LOW type**). Shares one non-blocking relay mutex & `2000 ms` cooldown with `D2` so Power and Restart never fire together.
+  - `D7` (`GPIO13`, Right Pin 10) → **UPS Digital Input** (`INPUT_PULLUP`, debounced `50 ms`, boot-safe ignore-until-idle, `60s` cooldown): **`10s ± 500ms`** = `POWER_OUTAGE`, **`2s ± 500ms`** = `BATTERY_LOW` (arms local **`2 min`** graceful `600 ms` Power Pulse if PC is `ON`; auto-cancels on manual command or PC OFF — works even offline!). **MAX 3.3V logic only — never connect 5V/12V directly!**
+- **Rollover-Safe 64-bit Uptime**: Uses `uint64_t` accumulator in `loop()` so `uptimeSec` never resets after the 32-bit `millis()` 49.7-day wrap.
 - **LDR Power LED Detection**: 8x oversampled + EMA-smoothed ADC on `A0` sampled every `1 s` with hysteresis (`650` ON / `450` OFF demo range) + `1500 ms` debounce (2 consecutive readings). Sends `1 Hz` heartbeats (QoS 1) and immediate state-change telemetry (QoS 2).
 - **Hotspot Provisioning & Dual Hardware Reset (`wifi_config_portal.h`)**:
   - Persists router Wi-Fi (`staSsid`, `staPass`) and custom SoftAP (`apSsid`, `apPass`) credentials in **`LittleFS`** (`/net_config.json`), falling back cleanly to `secrets.h` defaults if missing or corrupt.
@@ -40,12 +44,14 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 | `G` (`GND`) | **Left Pin 2** | `10 kΩ` Resistor (`1/4W`) Leg 2 | Black | Pull-down resistor (brown–black–orange–gold) |
 | `VU` (`5V USB`) | **Left Pin 3** | Relay `VCC` | Red | 5V supply from Micro-USB for 5V relay module |
 | `3V` (`3.3V`) | **Left Pin 11** | LDR Leg 1 | Red | Place LDR directly over PC Power LED |
-| `D2` (`GPIO4`) | **Right Pin 3** | Relay `IN` | Orange | Safe boot pin (no reset glitch); active-LOW default |
-| `G` (`GND`) | **Right Pin 7** | Relay `GND` | Black | Shared ground |
+| `D2` (`GPIO4`) | **Right Pin 3** | Power Relay `IN1` (`Ch 1`) | Orange | Safe boot pin (no reset glitch); active-LOW default |
+| `G` (`GND`) | **Right Pin 7** | Relay `GND` (shared) | Black | Shared ground |
 | `D5` (`GPIO14`) | **Right Pin 8** | Optional Reset Push Switch / Jumper (to `G` / Right Pin 7) | Purple | Hold `2s` AP ON, `5s` Hotspot reset, `10s` full Wi-Fi reset (built-in `FLASH`/`D3` works too!) |
-| Relay `COM` | Screw Terminal | Motherboard `PWR_SW` Pin 1 | Teal | Parallel with case power button |
-| Relay `NO` | Screw Terminal | Motherboard `PWR_SW` Pin 2 | Teal | Dry contact only — **NO AC power!** |
-| Relay `NC` | Screw Terminal | *Not Connected* | — | Leave empty |
+| `D6` (`GPIO12`) | **Right Pin 9** | Restart Relay `IN2` (`Ch 2`, same Active-LOW type) | Amber | Shares `5V VU`, `GND`, mutex & `2s` cooldown with `D2`; `COM`/`NO` → motherboard `RESET_SW` |
+| `D7` (`GPIO13`) | **Right Pin 10** | UPS Digital Input (`10s` outage / `2s` low-batt, `±500ms`) | Sky Blue | **3.3V-safe only** (optocoupler / voltage divider / dry-contact to `G`). *Never connect 5V/12V directly!* |
+| Ch 1 Relay `COM` / `NO` | Screw Terminal | Motherboard `PWR_SW` Pins 1 & 2 | Teal | Parallel with case power button — dry contact only (**NO AC!**) |
+| Ch 2 Relay `COM` / `NO` | Screw Terminal | Motherboard `RESET_SW` Pins 1 & 2 | Teal | Parallel with case reset button — dry contact only (**NO AC!**) |
+| Relay `NC` (both) | Screw Terminal | *Not Connected* | — | Leave empty |
 
 > **Exact `HW-625` orientation:** Hold the NodeMCU upright with the **Wi-Fi antenna at the TOP** and the **Micro-USB port at the BOTTOM**, and count pins from top to bottom (1–15 per side). See [`docs/wiring-diagram.svg`](docs/wiring-diagram.svg) for the editable vector source.
 >
