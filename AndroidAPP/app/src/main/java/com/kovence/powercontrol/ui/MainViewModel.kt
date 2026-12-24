@@ -264,7 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (result.statusCode == 401 && allowRefresh) {
                     val refreshed = tryRefreshSession(force = true)
                     if (refreshed != null) {
-                        realtimeClient.start(refreshed)
+                        realtimeClient.start(refreshed, forceReconnect = true)
                         refreshStateInternal(allowRefresh = false)
                     } else {
                         _uiState.update { it.copy(isRefreshing = false) }
@@ -396,7 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val finalResult = if (result is ApiResult.Failure && result.statusCode == 401) {
                 val refreshed = tryRefreshSession(force = true)
                 if (refreshed != null) {
-                    realtimeClient.start(refreshed)
+                    realtimeClient.start(refreshed, forceReconnect = true)
                     apiClient.triggerPowerPulse(refreshed, idempotencyKey, durationMs)
                 } else {
                     _uiState.update { it.copy(isSendingPower = false) }
@@ -464,7 +464,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val finalResult = if (result is ApiResult.Failure && result.statusCode == 401) {
                 val refreshed = tryRefreshSession(force = true)
                 if (refreshed != null) {
-                    realtimeClient.start(refreshed)
+                    realtimeClient.start(refreshed, forceReconnect = true)
                     apiClient.triggerForceShutdown(refreshed, idempotencyKey, durationMs)
                 } else {
                     _uiState.update { it.copy(isSendingPower = false) }

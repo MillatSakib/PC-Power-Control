@@ -104,7 +104,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        viewModel.onBackground()
+        // Keep the live WebSocket open across configuration changes (e.g. screen rotation).
+        if (!isChangingConfigurations) {
+            viewModel.onBackground()
+        }
         super.onStop()
     }
 
