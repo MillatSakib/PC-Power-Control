@@ -233,7 +233,7 @@ class PowerMonitorService : Service() {
     companion object {
         const val ACTION_STOP = "com.kovence.powercontrol.ACTION_STOP_MONITOR"
         const val ACTION_WATCHDOG = "com.kovence.powercontrol.ACTION_WATCHDOG"
-        private const val WATCHDOG_INTERVAL_MS = 15L * 60L * 1000L
+        private const val WATCHDOG_INTERVAL_MS = 2L * 60L * 1000L
 
         @Volatile
         private var isServiceRunning = false
