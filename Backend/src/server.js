@@ -7,6 +7,7 @@ import { AuthService } from './auth/authService.js';
 import { DeviceService } from './device/deviceService.js';
 import { MqttBridge } from './mqtt/mqttBridge.js';
 import { PreferencesService } from './preferences/preferencesService.js';
+import { FcmService } from './push/fcmService.js';
 import { RealtimeWsServer } from './ws/wsServer.js';
 import {
   ENCRYPTION_HEADER,
@@ -35,9 +36,10 @@ function getEnvelopeFromRequest(req) {
 export function createBackendApp(config, deps = {}) {
   const authService = deps.authService || new AuthService(config);
   const deviceService = deps.deviceService || new DeviceService(config);
-  const preferencesService = deps.preferencesService || new PreferencesService(config);
-  const publishCommand = deps.publishCommand || ((cmd) => mqttBridge.publishCommand(cmd));
   const logger = deps.logger || console;
+  const preferencesService = deps.preferencesService || new PreferencesService(config);
+  const fcmService = deps.fcmService || new FcmService(config, preferencesService, logger);
+  const publishCommand = deps.publishCommand || ((cmd) => mqttBridge.publishCommand(cmd));
 
   const app = express();
   app.disable('x-powered-by');
@@ -58,6 +60,11 @@ export function createBackendApp(config, deps = {}) {
     preferencesService,
     logger,
   });
+
+  const onUpsAlertForFcm = (alert) => {
+    void fcmService.sendUpsAlert(alert);
+  };
+  deviceService.on('ups_alert', onUpsAlertForFcm);
 
   function sendEncrypted(res, req, status, payload, key, keyId) {
     const path = req.originalUrl.split('?')[0];
@@ -532,6 +539,40 @@ export function createBackendApp(config, deps = {}) {
     );
   });
 
+  app.post('/api/device/push-token', requireSessionEncrypted, (req, res) => {
+    const result = fcmService.registerToken(req.session.username, req.decryptedBody.token);
+    if (!result.ok) {
+      return sendEncrypted(
+        res,
+        req,
+        result.status,
+        { error: result.code, message: result.message },
+        req.session.sessionKey,
+        req.session.sessionId
+      );
+    }
+    return sendEncrypted(
+      res,
+      req,
+      200,
+      { ok: true, count: result.count, fcmEnabled: fcmService.isEnabled() },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
+  app.delete('/api/device/push-token', requireSessionEncrypted, (req, res) => {
+    fcmService.unregisterToken(req.session.username, req.decryptedBody.token);
+    return sendEncrypted(
+      res,
+      req,
+      200,
+      { ok: true },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
   app.get('/api/device/commands', requireSessionEncrypted, (req, res) => {
     return sendEncrypted(
       res,
@@ -556,7 +597,7 @@ export function createBackendApp(config, deps = {}) {
     res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Internal server error.' });
   });
 
-  return { app, server, authService, deviceService, preferencesService, mqttBridge, wsServer };
+  return { app, server, authService, deviceService, preferencesService, fcmService, mqttBridge, wsServer };
 }
 
 async function main() {

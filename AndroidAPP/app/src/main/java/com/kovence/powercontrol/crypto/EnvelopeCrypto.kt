@@ -54,6 +54,10 @@ object EnvelopeCrypto {
         return "ws|$direction|$channel"
     }
 
+    fun buildFcmAad(): String {
+        return "fcm|s2c|alert"
+    }
+
     fun encrypt(
         payload: JSONObject,
         key: ByteArray,

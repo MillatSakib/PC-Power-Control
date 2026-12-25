@@ -70,12 +70,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,9 +94,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -149,6 +156,8 @@ fun DashboardScreen(
     onToggleAlertPcOff: (Boolean) -> Unit,
     onToggleAutoShutdownLowBattery: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenFullScreenIntentSettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     onRefresh: () -> Unit,
     onOpenConfig: () -> Unit,
     onLogout: () -> Unit,
@@ -169,10 +178,36 @@ fun DashboardScreen(
     val isPcRunning = state.online && state.pcState == PcPowerState.ON
     val isForceShutdownMode = controlMode == ControlMode.FORCE_SHUTDOWN
     val isRestartMode = controlMode == ControlMode.RESTART
-    val isBatteryUnrestricted = remember(context, uiState.upsAlertsEnabled) {
+    var permissionRefreshTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionRefreshTick += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val isBatteryUnrestricted = remember(context, uiState.upsAlertsEnabled, permissionRefreshTick) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
             pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
+    }
+    val canUseFullScreenIntent = remember(context, uiState.upsAlertsEnabled, permissionRefreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.canUseFullScreenIntent()
+        } else {
+            true
+        }
+    }
+    val canDrawOverlays = remember(context, uiState.upsAlertsEnabled, permissionRefreshTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
         } else {
             true
         }
@@ -1316,6 +1351,40 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = onOpenBatterySettings) {
+                            Text("Allow", color = AccentAmber, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (uiState.upsAlertsEnabled && !canUseFullScreenIntent) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Allow full-screen call alerts when app is closed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenFullScreenIntentSettings) {
+                            Text("Allow", color = AccentAmber, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (uiState.upsAlertsEnabled && !canDrawOverlays) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Display call screen over other apps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenOverlaySettings) {
                             Text("Allow", color = AccentAmber, fontWeight = FontWeight.SemiBold)
                         }
                     }

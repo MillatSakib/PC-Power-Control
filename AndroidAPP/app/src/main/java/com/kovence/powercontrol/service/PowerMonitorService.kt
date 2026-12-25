@@ -6,6 +6,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -19,13 +21,16 @@ import com.kovence.powercontrol.data.RealtimeClient
 import com.kovence.powercontrol.data.SessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * Persistent self-hosted foreground service that maintains an encrypted WebSocket
- * for incoming UPS & power-loss call alerts even when the UI is closed or after reboot.
+ * for incoming UPS & power-loss call alerts even when the UI is swiped away or after reboot.
  */
 class PowerMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -33,7 +38,23 @@ class PowerMonitorService : Service() {
     private lateinit var sessionStore: SessionStore
     private lateinit var preferencesStore: PreferencesStore
     private var realtimeClient: RealtimeClient? = null
+    private var refreshRetryJob: Job? = null
+    private var networkCallbackRegistered = false
     private var lastNotificationConnected: Boolean? = null
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            serviceScope.launch {
+                val session = sessionStore.load() ?: return@launch
+                val prefs = preferencesStore.load()
+                if (!prefs.upsAlertsEnabled || !apiClient.isConfigured) return@launch
+                val client = realtimeClient ?: return@launch
+                if (!client.isAuthenticated()) {
+                    client.start(session, forceReconnect = true)
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -41,28 +62,35 @@ class PowerMonitorService : Service() {
         sessionStore = SessionStore(applicationContext)
         preferencesStore = PreferencesStore(applicationContext)
         AlertDispatcher.ensureChannels(this)
+        registerNetworkCallback()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            cancelWatchdog(this)
-            realtimeClient?.stop()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            try {
+                promoteToForeground(connected = false)
+            } catch (_: Exception) {
+            }
+            shutdownService()
             return START_NOT_STICKY
         }
 
         val session = sessionStore.load()
         val prefs = preferencesStore.load()
         if (session == null || !prefs.upsAlertsEnabled || !apiClient.isConfigured) {
-            cancelWatchdog(this)
-            realtimeClient?.stop()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // Promote briefly before stopping when launched via startForegroundService so Android 8+ never throws.
+            try {
+                promoteToForeground(connected = false)
+            } catch (_: Exception) {
+            }
+            shutdownService()
             return START_NOT_STICKY
         }
 
-        promoteToForeground(connected = false)
+        isServiceRunning = true
+
+        val currentlyLive = realtimeClient?.isAuthenticated() == true
+        promoteToForeground(connected = currentlyLive)
         scheduleWatchdog(this, WATCHDOG_INTERVAL_MS)
 
         if (realtimeClient == null) {
@@ -81,24 +109,7 @@ class PowerMonitorService : Service() {
                     }
                 },
                 onSessionExpired = {
-                    serviceScope.launch {
-                        val current = sessionStore.load() ?: run {
-                            stop(applicationContext)
-                            return@launch
-                        }
-                        when (val refreshed = apiClient.refreshSession(current.refreshToken, current.username)) {
-                            is ApiResult.Success -> {
-                                sessionStore.save(refreshed.data)
-                                realtimeClient?.start(refreshed.data, forceReconnect = true)
-                            }
-                            is ApiResult.Failure -> {
-                                if (refreshed.statusCode == 401) {
-                                    sessionStore.clear()
-                                    stop(applicationContext)
-                                }
-                            }
-                        }
-                    }
+                    scheduleSessionRefreshRetry()
                 },
                 onUpsAlert = { alert ->
                     AlertDispatcher.dispatch(applicationContext, alert)
@@ -106,8 +117,41 @@ class PowerMonitorService : Service() {
             )
         }
 
-        realtimeClient?.start(session)
+        val forceReconnect = intent?.action == ACTION_WATCHDOG && !currentlyLive
+        realtimeClient?.start(session, forceReconnect = forceReconnect)
         return START_STICKY
+    }
+
+    private fun scheduleSessionRefreshRetry() {
+        if (refreshRetryJob?.isActive == true) return
+        refreshRetryJob = serviceScope.launch {
+            while (isActive) {
+                val current = sessionStore.load() ?: run {
+                    stop(applicationContext)
+                    return@launch
+                }
+                if (!preferencesStore.load().upsAlertsEnabled) {
+                    stop(applicationContext)
+                    return@launch
+                }
+                when (val refreshed = apiClient.refreshSession(current.refreshToken, current.username)) {
+                    is ApiResult.Success -> {
+                        sessionStore.save(refreshed.data)
+                        realtimeClient?.start(refreshed.data, forceReconnect = true)
+                        return@launch
+                    }
+                    is ApiResult.Failure -> {
+                        if (refreshed.statusCode == 401) {
+                            sessionStore.clear()
+                            stop(applicationContext)
+                            return@launch
+                        }
+                        // Transient outage: keep retrying instead of leaving alerts dead.
+                        delay(15_000L)
+                    }
+                }
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -115,18 +159,50 @@ class PowerMonitorService : Service() {
         val session = sessionStore.load()
         val prefs = preferencesStore.load()
         if (session != null && prefs.upsAlertsEnabled) {
-            scheduleWatchdog(applicationContext, 3_000L)
+            scheduleWatchdog(applicationContext, 1_500L)
         }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
+        unregisterNetworkCallback()
+        refreshRetryJob?.cancel()
         realtimeClient?.stop()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun shutdownService() {
+        isServiceRunning = false
+        cancelWatchdog(this)
+        refreshRetryJob?.cancel()
+        realtimeClient?.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+        networkCallbackRegistered = false
+    }
 
     private fun promoteToForeground(connected: Boolean) {
         val notification = AlertDispatcher.buildMonitorNotification(this, connected)
@@ -159,27 +235,36 @@ class PowerMonitorService : Service() {
         const val ACTION_WATCHDOG = "com.kovence.powercontrol.ACTION_WATCHDOG"
         private const val WATCHDOG_INTERVAL_MS = 15L * 60L * 1000L
 
+        @Volatile
+        private var isServiceRunning = false
+
         fun sync(context: Context, shouldRun: Boolean) {
-            if (shouldRun) start(context) else stop(context)
+            if (shouldRun) {
+                start(context)
+            } else {
+                stop(context)
+            }
         }
 
-        fun start(context: Context) {
-            val intent = Intent(context, PowerMonitorService::class.java)
+        fun start(context: Context, action: String? = null) {
+            val intent = Intent(context, PowerMonitorService::class.java).apply {
+                if (action != null) this.action = action
+            }
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: Exception) {
-                // Guard against rare background FGS start rejections on locked/restricted OEMs.
+                // Guard against background FGS start rejections on restricted OEMs.
                 scheduleWatchdog(context, 15_000L)
             }
         }
 
         fun stop(context: Context) {
             cancelWatchdog(context)
-            val intent = Intent(context, PowerMonitorService::class.java).apply {
-                action = ACTION_STOP
-            }
+            if (!isServiceRunning) return
             try {
-                context.startService(intent)
+                // Use stopService() rather than startService(ACTION_STOP) to avoid
+                // ForegroundServiceDidNotStartInTimeException races with startForegroundService().
+                context.stopService(Intent(context, PowerMonitorService::class.java))
             } catch (_: Exception) {
                 // Service already stopped.
             }

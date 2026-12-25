@@ -15,6 +15,7 @@ import com.kovence.powercontrol.data.RealtimeClient
 import com.kovence.powercontrol.data.SessionStore
 import com.kovence.powercontrol.data.UserPreferences
 import com.kovence.powercontrol.service.AlertDispatcher
+import com.kovence.powercontrol.service.FcmTokenSync
 import com.kovence.powercontrol.service.PowerMonitorService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -158,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onForeground() {
         val session = _uiState.value.session ?: return
         if (!apiClient.isConfigured) return
+        PowerMonitorService.sync(getApplication(), _uiState.value.upsAlertsEnabled)
+        FcmTokenSync.syncToken(getApplication(), apiClient, session, viewModelScope)
         val shouldRefresh = System.currentTimeMillis() - lastRefreshedAtMs > 5 * 60_000L
         if (shouldRefresh) {
             resumeWithRefresh()
@@ -236,6 +239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sessionStore.save(session)
                     lastRefreshedAtMs = System.currentTimeMillis()
                     PowerMonitorService.sync(getApplication(), _uiState.value.upsAlertsEnabled)
+                    FcmTokenSync.syncToken(getApplication(), apiClient, session, viewModelScope, force = true)
                     _uiState.update {
                         it.copy(
                             isLoggingIn = false,
@@ -255,6 +259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val session = _uiState.value.session ?: return
         realtimeClient.stop()
         cooldownJob?.cancel()
+        FcmTokenSync.unregisterToken(getApplication(), apiClient, session, viewModelScope)
         sessionStore.clear()
         preferencesStore.clear()
         PowerMonitorService.stop(getApplication())

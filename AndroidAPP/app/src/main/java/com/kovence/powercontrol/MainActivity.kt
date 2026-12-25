@@ -81,6 +81,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openFullScreenIntentSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } else {
+                openBatteryOptimizationSettings()
+            }
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            })
+        }
+    }
+
+    private fun openOverlaySettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            }
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            })
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestLocalNetworkPermissionIfNeeded()
@@ -155,6 +187,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleAlertPcOff = viewModel::setAlertPcOffEnabled,
                                 onToggleAutoShutdownLowBattery = viewModel::setAutoShutdownOnLowBattery,
                                 onOpenBatterySettings = { openBatteryOptimizationSettings() },
+                                onOpenFullScreenIntentSettings = { openFullScreenIntentSettings() },
+                                onOpenOverlaySettings = { openOverlaySettings() },
                                 onRefresh = viewModel::refreshState,
                                 onOpenConfig = { showNodeMcuConfig = true },
                                 onLogout = viewModel::logout,

@@ -103,6 +103,15 @@ export function loadConfig(env = process.env) {
         ? null
         : path.resolve(process.cwd(), 'data', 'preferences.json');
 
+  const pushTokensStorePath =
+    env.PUSH_TOKENS_STORE_PATH !== undefined
+      ? env.PUSH_TOKENS_STORE_PATH.trim() || null
+      : nodeEnv === 'test'
+        ? null
+        : path.resolve(process.cwd(), 'data', 'push-tokens.json');
+
+  const fcmServiceAccountPath = (env.FCM_SERVICE_ACCOUNT_PATH || '').trim() || null;
+
   const warnings = [];
   if (adminPassword === 'ChangeMe!2026') {
     warnings.push('Using default hardcoded ADMIN_PASSWORD. Override ADMIN_PASSWORD in .env for production.');
@@ -131,6 +140,10 @@ export function loadConfig(env = process.env) {
     deviceId,
     topicPrefix,
     preferencesStorePath,
+    pushTokensStorePath,
+    fcm: {
+      serviceAccountPath: fcmServiceAccountPath,
+    },
     topics: {
       status: `${topicPrefix}/${deviceId}/status`,
       telemetry: `${topicPrefix}/${deviceId}/telemetry`,

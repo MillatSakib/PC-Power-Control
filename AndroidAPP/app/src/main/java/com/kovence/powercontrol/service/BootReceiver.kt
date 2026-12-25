@@ -20,7 +20,14 @@ class BootReceiver : BroadcastReceiver() {
         val session = SessionStore(context.applicationContext).load()
         val prefs = PreferencesStore(context.applicationContext).load()
         if (session != null && prefs.upsAlertsEnabled) {
-            PowerMonitorService.start(context.applicationContext)
+            PowerMonitorService.start(
+                context.applicationContext,
+                action = if (action == PowerMonitorService.ACTION_WATCHDOG) {
+                    PowerMonitorService.ACTION_WATCHDOG
+                } else {
+                    null
+                }
+            )
         }
     }
 }

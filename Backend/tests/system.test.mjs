@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config.js';
 import { AuthService } from '../src/auth/authService.js';
 import { verifyJwt } from '../src/auth/jwt.js';
 import { PreferencesService } from '../src/preferences/preferencesService.js';
+import { FCM_ALERT_AAD, FcmService } from '../src/push/fcmService.js';
 import { createBackendApp } from '../src/server.js';
 import {
   buildApiAad,
@@ -321,6 +322,85 @@ test('Full encrypted REST + WS + exactly-once idempotent power pulse flow', asyn
   }
 });
 
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and telemetry', async () => {
   const config = makeTestConfig({ COMMAND_ACK_TIMEOUT_MS: '2000' });
   const published = [];
@@ -435,6 +515,86 @@ test('Hotspot remote control endpoint supports ENABLE_AP/RESET_AP/DISABLE_AP and
     deviceService.shutdown();
     await wsServer.stop();
     await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -664,6 +824,86 @@ test('Restart endpoint shares relay mutex, clamps 500-700 ms, and UPS alerts/sim
   }
 });
 
+
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('Login brute-force rate limit and replay nonce rejection', async () => {
   const config = makeTestConfig({ LOGIN_MAX_ATTEMPTS: '2' });
   const fakeMqttBridge = { brokerConnected: false, start() {}, async stop() {} };
@@ -738,6 +978,86 @@ test('Login brute-force rate limit and replay nonce rejection', async () => {
     deviceService.shutdown();
     await wsServer.stop();
     await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
@@ -908,6 +1228,86 @@ test('Heartbeat watchdog marks abruptly offline device and clears stale telemetr
   }
 });
 
+
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('Force shutdown endpoint enforces 4-8s clamping, idempotency, and mutex', async () => {
   const config = makeTestConfig({ COMMAND_COOLDOWN_MS: '1000', COMMAND_ACK_TIMEOUT_MS: '2000' });
   const published = [];
@@ -1015,5 +1415,84 @@ test('Force shutdown endpoint enforces 4-8s clamping, idempotency, and mutex', a
     deviceService.shutdown();
     await wsServer.stop();
     await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('FcmService encrypts high-priority data alerts, caches OAuth2 token, filters prefs, and prunes stale tokens', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fcm-test-'));
+  const saPath = path.join(tmpDir, 'sa.json');
+  const tokensPath = path.join(tmpDir, 'push-tokens.json');
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(
+    saPath,
+    JSON.stringify({
+      project_id: 'demo-power-ctrl',
+      client_email: 'fcm-bot@demo-power-ctrl.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    })
+  );
+
+  const calls = [];
+  let oauthCalls = 0;
+  const mockFetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('oauth2.googleapis.com')) {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'tok-abc', expires_in: 3600 }), { status: 200 });
+    }
+    const parsed = JSON.parse(init.body);
+    if (parsed.message.token === 'stale-token-0123456789abcdef') {
+      return new Response(JSON.stringify({ error: { status: 'NOT_FOUND', message: 'UNREGISTERED' } }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ name: 'projects/demo-power-ctrl/messages/1' }), { status: 200 });
+  };
+
+  try {
+    const config = makeTestConfig({
+      FCM_SERVICE_ACCOUNT_PATH: saPath,
+      PUSH_TOKENS_STORE_PATH: tokensPath,
+    });
+    const prefs = new PreferencesService(config);
+    const fcm = new FcmService(config, prefs, { log() {}, warn() {} }, { fetchImpl: mockFetch });
+    assert.equal(fcm.isEnabled(), true);
+
+    assert.equal(fcm.registerToken('admin', 'short').ok, false);
+    assert.equal(fcm.registerToken('admin', 'valid-token-0123456789abcdef').ok, true);
+    assert.equal(fcm.registerToken('admin', 'stale-token-0123456789abcdef').ok, true);
+
+    // Master alerts OFF -> real alert must NOT send
+    const realAlert = { id: 'u_1', event: 'POWER_OUTAGE', label: 'Outage', detail: 'Lost power', simulated: false, ts: Date.now() };
+    const skipped = await fcm.sendUpsAlert(realAlert);
+    assert.equal(skipped.sent, 0);
+    assert.equal(oauthCalls, 0);
+
+    // Turn alerts ON -> sends high-priority encrypted data payload & prunes stale token
+    prefs.update('admin', { upsAlertsEnabled: true, alertPowerOutageEnabled: true });
+    const sent = await fcm.sendUpsAlert(realAlert);
+    assert.equal(sent.sent, 1);
+    assert.equal(oauthCalls, 1);
+    assert.deepEqual(fcm.getTokens('admin'), ['valid-token-0123456789abcdef']);
+
+    const fcmCall = calls.find((c) => c.url.includes('fcm.googleapis.com'));
+    const body = JSON.parse(fcmCall.init.body);
+    assert.equal(body.message.android.priority, 'HIGH');
+    assert.equal(body.message.notification, undefined);
+    const dec = decryptEnvelope({
+      envelope: JSON.parse(body.message.data.env),
+      key: config.crypto.appKey,
+      expectedKeyId: config.crypto.appKeyId,
+      aad: FCM_ALERT_AAD,
+    });
+    assert.equal(dec.type, 'ups_alert');
+    assert.equal(dec.alert.event, 'POWER_OUTAGE');
+
+    // Second alert reuses cached OAuth2 token
+    const simAlert = { id: 'u_2', event: 'BATTERY_LOW', label: 'Low Batt', detail: 'Test', simulated: true, username: 'admin', ts: Date.now() };
+    const sent2 = await fcm.sendUpsAlert(simAlert);
+    assert.equal(sent2.sent, 1);
+    assert.equal(oauthCalls, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

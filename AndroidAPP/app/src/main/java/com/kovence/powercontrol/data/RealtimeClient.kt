@@ -93,6 +93,8 @@ class RealtimeClient(
         oldSocket?.close(1000, "Client stopped")
     }
 
+    fun isAuthenticated(): Boolean = synchronized(lock) { authenticated && shouldRun }
+
     fun requestState() {
         val ws: WebSocket
         val session: AuthSession

@@ -15,3 +15,5 @@ mosquitto/certs/*.pem
 *.p12
 *.pfx
 *.log
+firebase-service-account.json
+*firebase-adminsdk*.json

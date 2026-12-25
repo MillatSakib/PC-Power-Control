@@ -7,8 +7,16 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.kovence.powercontrol.MainActivity
 import com.kovence.powercontrol.R
@@ -26,6 +34,9 @@ object AlertDispatcher {
     const val MONITOR_NOTIFICATION_ID = 1001
     private const val CALL_NOTIFICATION_BASE_ID = 2000
     private const val MISSED_NOTIFICATION_BASE_ID = 3000
+    const val RING_TIMEOUT_SEC = 60
+
+    const val ACTION_DECLINE_ALERT = "com.kovence.powercontrol.ACTION_DECLINE_ALERT"
 
     const val EXTRA_ALERT_ID = "extra_alert_id"
     const val EXTRA_ALERT_EVENT = "extra_alert_event"
@@ -38,8 +49,64 @@ object AlertDispatcher {
     const val AUTO_ACTION_ANSWER = "answer"
     const val AUTO_ACTION_DECLINE = "decline"
 
+    interface RingCallback {
+        fun onTick(alertId: String, secondsLeft: Int)
+        fun onMissed(alertId: String)
+        fun onDismissed(alertId: String)
+    }
+
     private val seenIds = LinkedHashSet<String>()
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var appContext: Context? = null
+    @Volatile
+    private var activeAlert: UpsAlert? = null
+    @Volatile
+    private var activeRingtone: Ringtone? = null
+    @Volatile
+    private var activeVibrator: Vibrator? = null
+    @Volatile
+    private var secondsLeft: Int = RING_TIMEOUT_SEC
+    @Volatile
+    private var ringCallback: RingCallback? = null
+
+    private val ringTickRunnable = object : Runnable {
+        override fun run() {
+            val alert = activeAlert ?: return
+            if (secondsLeft <= 1) {
+                val ctx = appContext
+                stopRingingInternal()
+                if (ctx != null) {
+                    cancelCallNotification(ctx, alert.id)
+                    showMissedAlert(ctx, alert)
+                }
+                ringCallback?.onMissed(alert.id)
+                return
+            }
+            secondsLeft -= 1
+            // On Android < 28, Ringtone.isLooping isn't supported — restart manually if needed.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P && activeRingtone?.isPlaying == false) {
+                try {
+                    activeRingtone?.play()
+                } catch (_: Exception) {
+                }
+            }
+            ringCallback?.onTick(alert.id, secondsLeft)
+            mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    fun setRingCallback(callback: RingCallback?) {
+        ringCallback = callback
+        val current = activeAlert
+        if (callback != null && current != null) {
+            callback.onTick(current.id, secondsLeft)
+        }
+    }
+
+    fun isRingingFor(alertId: String): Boolean = activeAlert?.id == alertId
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -55,8 +122,9 @@ object AlertDispatcher {
             setSound(null, null)
         }
 
-        // Silent channel: IncomingAlertActivity drives the phone's default ringtone directly
-        // so tapping Answer stops it immediately with zero double-ringing.
+        // Silent channel: AlertDispatcher drives the phone's default ringtone & vibration directly
+        // so calls ring reliably EVEN when the app is swiped away, unlocked, or full-screen intent is denied,
+        // and tapping Answer/Decline stops ringing instantly with zero double-ringing.
         val call = NotificationChannel(
             CHANNEL_INCOMING_CALL,
             "Critical Power Call Alerts",
@@ -115,6 +183,8 @@ object AlertDispatcher {
 
     /**
      * Dispatches an incoming call alert once across both foreground & background WebSockets.
+     * Owns ringtone, vibration, and 60s missed-alert timeout so alerts still ring even when
+     * Android blocks background Activity launch after the app is swiped away.
      */
     fun dispatch(context: Context, alert: UpsAlert) {
         val isNew = synchronized(lock) {
@@ -130,30 +200,37 @@ object AlertDispatcher {
         }
         if (!isNew) return
 
-        ensureChannels(context)
-        wakeDeviceBriefly(context)
+        val ctx = context.applicationContext
+        ensureChannels(ctx)
+        wakeDeviceBriefly(ctx)
+        startRinging(ctx, alert)
 
-        val callIntent = buildCallIntent(context, alert, autoAction = null)
+        val callIntent = buildCallIntent(ctx, alert, autoAction = null)
+        val baseId = notificationIdFor(alert.id, CALL_NOTIFICATION_BASE_ID)
         val fullScreenPi = PendingIntent.getActivity(
-            context,
-            notificationIdFor(alert.id, CALL_NOTIFICATION_BASE_ID),
+            ctx,
+            baseId,
             callIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val answerPi = PendingIntent.getActivity(
-            context,
-            notificationIdFor(alert.id, CALL_NOTIFICATION_BASE_ID) + 1,
-            buildCallIntent(context, alert, autoAction = AUTO_ACTION_ANSWER),
+            ctx,
+            baseId + 1,
+            buildCallIntent(ctx, alert, autoAction = AUTO_ACTION_ANSWER),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val declinePi = PendingIntent.getActivity(
-            context,
-            notificationIdFor(alert.id, CALL_NOTIFICATION_BASE_ID) + 2,
-            buildCallIntent(context, alert, autoAction = AUTO_ACTION_DECLINE),
+        val declineIntent = Intent(ctx, AlertActionReceiver::class.java).apply {
+            action = ACTION_DECLINE_ALERT
+            putExtra(EXTRA_ALERT_ID, alert.id)
+        }
+        val declinePi = PendingIntent.getBroadcast(
+            ctx,
+            baseId + 2,
+            declineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
+        val notification = NotificationCompat.Builder(ctx, CHANNEL_INCOMING_CALL)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(alert.label)
             .setContentText(alert.detail)
@@ -170,15 +247,110 @@ object AlertDispatcher {
             .addAction(0, "Answer", answerPi)
             .build()
 
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(notificationIdFor(alert.id, CALL_NOTIFICATION_BASE_ID), notification)
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(baseId, notification)
 
-        // Attempt direct launch when allowed (foreground / lock-screen wake); fullScreenIntent backs it up otherwise.
+        // Attempt direct launch when allowed (foreground / lock-screen wake); fullScreenIntent + heads-up back it up otherwise.
         try {
-            context.startActivity(callIntent)
+            ctx.startActivity(callIntent)
         } catch (_: Exception) {
-            // Android background start restrictions: full-screen notification handles delivery cleanly.
+            // Android background start restrictions: ringtone + full-screen/heads-up notification handle delivery.
         }
+    }
+
+    fun ensureRinging(context: Context, alert: UpsAlert) {
+        if (activeAlert?.id == alert.id) return
+        startRinging(context.applicationContext, alert)
+    }
+
+    fun stopRinging(alertId: String? = null) {
+        mainHandler.post {
+            if (alertId != null && activeAlert != null && activeAlert?.id != alertId) return@post
+            stopRingingInternal()
+        }
+    }
+
+    fun dismissAlert(context: Context, alertId: String?) {
+        val ctx = context.applicationContext
+        mainHandler.post {
+            val idToCancel = alertId ?: activeAlert?.id
+            if (alertId == null || activeAlert?.id == alertId) {
+                stopRingingInternal()
+            }
+            if (idToCancel != null) {
+                cancelCallNotification(ctx, idToCancel)
+                ringCallback?.onDismissed(idToCancel)
+            }
+        }
+    }
+
+    private fun startRinging(context: Context, alert: UpsAlert) {
+        appContext = context.applicationContext
+        mainHandler.post {
+            stopRingingInternal()
+            activeAlert = alert
+            secondsLeft = RING_TIMEOUT_SEC
+
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val ringerMode = audioManager.ringerMode
+
+            if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                try {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    activeRingtone = RingtoneManager.getRingtone(context, uri)?.apply {
+                        audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            isLooping = true
+                        }
+                        play()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
+                try {
+                    activeVibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                        vm.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                    }
+                    val pattern = longArrayOf(0L, 700L, 500L)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        activeVibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        activeVibrator?.vibrate(pattern, 0)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            ringCallback?.onTick(alert.id, secondsLeft)
+            mainHandler.removeCallbacks(ringTickRunnable)
+            mainHandler.postDelayed(ringTickRunnable, 1000L)
+        }
+    }
+
+    private fun stopRingingInternal() {
+        mainHandler.removeCallbacks(ringTickRunnable)
+        activeAlert = null
+        try {
+            activeRingtone?.stop()
+        } catch (_: Exception) {
+        }
+        activeRingtone = null
+        try {
+            activeVibrator?.cancel()
+        } catch (_: Exception) {
+        }
+        activeVibrator = null
     }
 
     fun cancelCallNotification(context: Context, alertId: String) {
@@ -262,7 +434,6 @@ object AlertDispatcher {
             )
             wl.acquire(10_000L)
         } catch (_: Exception) {
-            // Safe fallback if system denies wake lock.
         }
     }
 }

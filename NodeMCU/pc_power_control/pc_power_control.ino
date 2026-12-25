@@ -469,9 +469,9 @@ static void publishTelemetry() {
       g_pendingUpsPulseMs = 0;
     }
   } else {
-    // Back off 250ms before retrying if outbox/heap was temporarily tight.
-    g_telemetryRetryAfter = millis() + 250UL;
-    g_lastTelemetrySent = millis() - TELEMETRY_INTERVAL_MS + 250UL;
+    // Back off 1s before retrying if outbox/heap was temporarily tight (avoids serial spam).
+    g_telemetryRetryAfter = millis() + 1000UL;
+    g_lastTelemetrySent = millis();
     g_telemetryDirty = false;
   }
 }

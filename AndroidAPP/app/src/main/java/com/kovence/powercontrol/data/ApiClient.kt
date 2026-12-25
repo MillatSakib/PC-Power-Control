@@ -35,6 +35,7 @@ class ApiClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     val isConfigured: Boolean
@@ -353,6 +354,50 @@ class ApiClient(
         }
     }
 
+    suspend fun registerPushToken(
+        session: AuthSession,
+        token: String
+    ): ApiResult<Boolean> {
+        val path = "/api/device/push-token"
+        val payload = JSONObject().apply {
+            put("token", token)
+        }
+        return when (
+            val result = executeEncryptedPost(
+                path = path,
+                payload = payload,
+                key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+                keyId = session.sessionId,
+                bearerToken = session.token
+            )
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(result.data.optBoolean("fcmEnabled", false))
+        }
+    }
+
+    suspend fun unregisterPushToken(
+        session: AuthSession,
+        token: String
+    ): ApiResult<Unit> {
+        val path = "/api/device/push-token"
+        val payload = JSONObject().apply {
+            put("token", token)
+        }
+        return when (
+            val result = executeEncryptedDelete(
+                path = path,
+                payload = payload,
+                key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+                keyId = session.sessionId,
+                bearerToken = session.token
+            )
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(Unit)
+        }
+    }
+
     suspend fun triggerForceShutdown(
         session: AuthSession,
         idempotencyKey: String,
@@ -530,6 +575,53 @@ class ApiClient(
             if (allowClockRetry && parsed is ApiResult.Failure && parsed.code == "STALE_REQUEST") {
                 syncServerClockIfNeeded(force = true)
                 return@withContext executeEncryptedGet(path, key, keyId, bearerToken, allowClockRetry = false)
+            }
+            parsed
+        } catch (e: IOException) {
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "network error"
+            ApiResult.Failure("Cannot reach server ($baseUrl): $detail", "NETWORK_ERROR")
+        } catch (e: Exception) {
+            ApiResult.Failure(e.message ?: "Unexpected encryption error.", "CLIENT_ERROR")
+        }
+    }
+
+    private suspend fun executeEncryptedDelete(
+        path: String,
+        payload: JSONObject,
+        key: ByteArray,
+        keyId: String,
+        bearerToken: String,
+        allowClockRetry: Boolean = true
+    ): ApiResult<JSONObject> = withContext(Dispatchers.IO) {
+        if (configProblem != null) {
+            return@withContext ApiResult.Failure(configProblem!!, "CONFIG_ERROR")
+        }
+        try {
+            syncServerClockIfNeeded(force = false)
+            val withMeta = JSONObject(payload.toString()).apply {
+                put("ts", currentServerTimeMs())
+                put("nonce", EnvelopeCrypto.generateNonceHex())
+            }
+            val envelope = EnvelopeCrypto.encrypt(
+                payload = withMeta,
+                key = key,
+                keyId = keyId,
+                aad = EnvelopeCrypto.buildApiAad("c2s", "DELETE", path)
+            )
+            val request = Request.Builder()
+                .url("$baseUrl$path")
+                .delete()
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $bearerToken")
+                .header("X-Enc-Envelope", envelope.toString())
+                .build()
+
+            val parsed = httpClient.newCall(request).execute().use { response ->
+                parseEncryptedResponse(response.code, response.body?.string(), "DELETE", path, key, keyId)
+            }
+            if (allowClockRetry && parsed is ApiResult.Failure && parsed.code == "STALE_REQUEST") {
+                syncServerClockIfNeeded(force = true)
+                return@withContext executeEncryptedDelete(path, payload, key, keyId, bearerToken, allowClockRetry = false)
             }
             parsed
         } catch (e: IOException) {
