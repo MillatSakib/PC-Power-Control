@@ -200,8 +200,8 @@ export function loadConfig(env = process.env) {
       pingIntervalMs: parseIntInRange('WS_PING_INTERVAL_MS', env.WS_PING_INTERVAL_MS, 20000, 5000, 120000),
     },
     ldrDefaults: {
-      onThreshold: parseIntInRange('LDR_ON_THRESHOLD', env.LDR_ON_THRESHOLD, 650, 0, 1023),
-      offThreshold: parseIntInRange('LDR_OFF_THRESHOLD', env.LDR_OFF_THRESHOLD, 450, 0, 1023),
+      onThreshold: parseIntInRange('LDR_ON_THRESHOLD', env.LDR_ON_THRESHOLD, 100, 0, 1023),
+      offThreshold: parseIntInRange('LDR_OFF_THRESHOLD', env.LDR_OFF_THRESHOLD, 50, 0, 1023),
     },
     warnings,
   };

@@ -54,6 +54,7 @@ data class MainUiState(
     val autoShutdownOnLowBattery: Boolean = true,
     val isSendingPower: Boolean = false,
     val isSendingHotspot: Boolean = false,
+    val isSendingLdr: Boolean = false,
     val isRefreshing: Boolean = false,
     val hasLoadedState: Boolean = false,
     val cooldownRemainingMs: Long = 0L,
@@ -744,6 +745,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun triggerSetLdrThresholds(onThreshold: Int?, offThreshold: Int?, reset: Boolean = false) {
+        val current = _uiState.value
+        val session = current.session ?: return
+        if (current.isSendingLdr || !current.deviceState.online) return
+
+        if (!reset) {
+            if (onThreshold == null || offThreshold == null || offThreshold < 0 || onThreshold > 1023 || offThreshold >= onThreshold) {
+                reportError("Invalid range: require 0 <= OFF < ON <= 1023.")
+                return
+            }
+        }
+
+        val idempotencyKey = "and_ldr_${UUID.randomUUID()}"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingLdr = true) }
+            val result = apiClient.triggerSetLdrThresholds(session, idempotencyKey, onThreshold, offThreshold, reset)
+            val finalResult = if (result is ApiResult.Failure && result.statusCode == 401) {
+                val refreshed = tryRefreshSession(force = true)
+                if (refreshed != null) {
+                    realtimeClient.start(refreshed)
+                    apiClient.triggerSetLdrThresholds(refreshed, idempotencyKey, onThreshold, offThreshold, reset)
+                } else {
+                    _uiState.update { it.copy(isSendingLdr = false) }
+                    return@launch
+                }
+            } else {
+                result
+            }
+            when (finalResult) {
+                is ApiResult.Failure -> {
+                    if (finalResult.statusCode == 401) {
+                        handleSessionExpired(finalResult.message)
+                    } else {
+                        _uiState.update { it.copy(isSendingLdr = false) }
+                        reportError(finalResult.message)
+                    }
+                }
+                is ApiResult.Success -> {
+                    _uiState.update { it.copy(isSendingLdr = false) }
+                    applyCommandUpdate(finalResult.data.command)
+                    applyDeviceState(finalResult.data.state, null)
+                }
+            }
+        }
+    }
+
     private fun startSessionSync(session: AuthSession) {
         realtimeClient.start(session)
         refreshState()
@@ -765,6 +812,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isForceShutdown = record.action == "FORCE_SHUTDOWN"
         val isRestart = record.action == "RESTART"
         val isApAction = record.action == "ENABLE_AP" || record.action == "RESET_AP" || record.action == "DISABLE_AP"
+        val isLdrAction = record.action == "SET_LDR_THRESHOLDS"
         val durationLabel = if (isForceShutdown) "${record.durationMs / 1000}s" else "${record.durationMs} ms"
         if (isForceShutdown && record.status == "completed" && record.cmdId.isNotBlank() &&
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
@@ -774,6 +822,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
         ) {
             _toastEvents.tryEmit("Restart pulse completed ($durationLabel)")
+        } else if (isLdrAction && record.status == "completed" && record.cmdId.isNotBlank() &&
+            synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
+        ) {
+            _toastEvents.tryEmit(
+                if (record.durationMs == 0) "Light sensor reset to default (100 / 50)"
+                else "Light sensor thresholds saved to Controller EEPROM"
+            )
         } else if (isApAction && record.status == "completed" && record.cmdId.isNotBlank() &&
             synchronized(toastedCommandIds) { toastedCommandIds.add(record.cmdId) }
         ) {

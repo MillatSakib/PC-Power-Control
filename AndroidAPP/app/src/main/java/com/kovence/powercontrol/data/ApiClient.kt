@@ -462,6 +462,45 @@ class ApiClient(
         }
     }
 
+    suspend fun triggerSetLdrThresholds(
+        session: AuthSession,
+        idempotencyKey: String,
+        onThreshold: Int?,
+        offThreshold: Int?,
+        reset: Boolean = false
+    ): ApiResult<PowerTriggerResult> {
+        val path = "/api/device/ldr-thresholds"
+        val payload = JSONObject().apply {
+            put("idempotencyKey", idempotencyKey)
+            if (reset) {
+                put("reset", true)
+            } else {
+                put("onThreshold", onThreshold)
+                put("offThreshold", offThreshold)
+            }
+        }
+        val result = executeEncryptedPost(
+            path = path,
+            payload = payload,
+            key = EnvelopeCrypto.hexToBytes(session.sessionKeyHex),
+            keyId = session.sessionId,
+            bearerToken = session.token
+        )
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val json = result.data
+                ApiResult.Success(
+                    PowerTriggerResult(
+                        deduplicated = json.optBoolean("deduplicated", false),
+                        command = CommandRecord.fromJson(json.getJSONObject("command")),
+                        state = DeviceState.fromJson(json.getJSONObject("state"))
+                    )
+                )
+            }
+        }
+    }
+
     private suspend fun executeEncryptedPost(
         path: String,
         payload: JSONObject,

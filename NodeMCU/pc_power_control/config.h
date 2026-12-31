@@ -87,16 +87,21 @@ constexpr uint32_t FORCE_SHUTDOWN_DEFAULT_MS = 6000;
 constexpr uint32_t RELAY_COOLDOWN_MS = 2000;
 
 // =============================================================================
-// LDR Sensor Demo Range (Calibrate later based on your PC Power LED readings)
+// LDR Sensor Default Thresholds (Overridable via App/Hotspot, saved in EEPROM)
 // =============================================================================
 // Uses hysteresis + debounce so LED PWM flicker or brief flashes never toggle state.
-constexpr int LDR_ON_THRESHOLD = 650;    // raw >= 650 -> PC ON  (when LDR_INVERTED == false)
-constexpr int LDR_OFF_THRESHOLD = 450;   // raw <= 450 -> PC OFF (when LDR_INVERTED == false)
+// Users can update these live via Internet (MQTTS) or Local Hotspot (192.168.4.1/api/ldr)
+// without reflashing; updated values persist in EEPROM across reboots.
+constexpr int LDR_ON_THRESHOLD = 100;    // default raw >= 100 -> PC ON  (when LDR_INVERTED == false)
+constexpr int LDR_OFF_THRESHOLD = 50;    // default raw <= 50  -> PC OFF (when LDR_INVERTED == false)
 constexpr bool LDR_INVERTED = false;     // Set true if bright LED produces LOWER ADC value
 constexpr uint8_t LDR_SAMPLE_COUNT = 8;  // Oversample count per reading
 constexpr uint32_t LDR_SAMPLE_INTERVAL_MS = 1000;  // Sample A0 once per second (no jitter spam)
 constexpr uint32_t LDR_DEBOUNCE_MS = 1500;         // Require 2 consecutive 1s readings to toggle PC state
-constexpr int LDR_REPORT_DELTA = 80;               // Only flag extra report on meaningful light change (~8%)
+constexpr int LDR_REPORT_DELTA = 20;               // Report meaningful light changes cleanly at 1 Hz
+constexpr uint32_t LDR_EEPROM_MAGIC = 0x4C445231UL;  // "LDR1"
+constexpr uint16_t LDR_EEPROM_VERSION = 1;
+constexpr size_t LDR_EEPROM_SIZE = 32;
 
 // =============================================================================
 // Telemetry, MQTT & Replay Protection

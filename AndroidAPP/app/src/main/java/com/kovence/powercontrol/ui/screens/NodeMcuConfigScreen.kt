@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -103,6 +104,7 @@ fun NodeMcuConfigScreen(
     isEmbedded: Boolean = false,
     onBack: (() -> Unit)? = null,
     onRemoteHotspotAction: ((String) -> Unit)? = null,
+    onRemoteSetLdrThresholds: ((Int?, Int?, Boolean) -> Unit)? = null,
     onSimulateUpsAlert: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -125,11 +127,19 @@ fun NodeMcuConfigScreen(
     var apPass by rememberSaveable { mutableStateOf("") }
     var apPassVisible by rememberSaveable { mutableStateOf(false) }
 
+    var ldrOnInput by rememberSaveable {
+        mutableStateOf((uiState?.deviceState?.ldrOnThreshold ?: 100).toString())
+    }
+    var ldrOffInput by rememberSaveable {
+        mutableStateOf((uiState?.deviceState?.ldrOffThreshold ?: 50).toString())
+    }
+
     var isChecking by remember { mutableStateOf(false) }
     var isScanning by remember { mutableStateOf(false) }
     var isSavingWifi by remember { mutableStateOf(false) }
     var isSavingAp by remember { mutableStateOf(false) }
     var isResettingAp by remember { mutableStateOf(false) }
+    var isSavingLdr by remember { mutableStateOf(false) }
 
     var confirmLocalReset by remember { mutableStateOf(false) }
     var confirmRemoteReset by remember { mutableStateOf(false) }
@@ -194,6 +204,8 @@ fun NodeMcuConfigScreen(
                                     routerSsid = status.data.staSsid
                                 }
                                 apSsid = status.data.apSsid
+                                ldrOnInput = status.data.ldrOnThreshold.toString()
+                                ldrOffInput = status.data.ldrOffThreshold.toString()
                                 showFeedback("Connected to ${status.data.apSsid}. Scanning nearby networks...", false)
                                 triggerScan(setupKey)
                             }
@@ -1034,6 +1046,242 @@ fun NodeMcuConfigScreen(
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (isResettingAp) "Resetting..." else "Reset Default", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 4: Light Sensor Thresholds (EEPROM — works via Local Hotspot OR Internet!)
+        val remoteLdrAvailable = uiState != null &&
+            uiState.session != null &&
+            uiState.deviceState.online &&
+            onRemoteSetLdrThresholds != null
+        val canEditLdr = isUnlocked || remoteLdrAvailable
+        val ldrBusy = isSavingLdr || (uiState?.isSendingLdr == true)
+        val liveLdrRaw = if (isUnlocked && localStatus?.ldrRaw != null) {
+            localStatus?.ldrRaw
+        } else if (uiState?.deviceState?.online == true) {
+            uiState.deviceState.ldrRaw
+        } else {
+            null
+        }
+        val activeLdrOn = if (isUnlocked) {
+            localStatus?.ldrOnThreshold ?: 100
+        } else {
+            uiState?.deviceState?.ldrOnThreshold ?: 100
+        }
+        val activeLdrOff = if (isUnlocked) {
+            localStatus?.ldrOffThreshold ?: 50
+        } else {
+            uiState?.deviceState?.ldrOffThreshold ?: 50
+        }
+
+        if (!canEditLdr) {
+            LockedSectionRow(
+                icon = Icons.Rounded.Sensors,
+                title = "Light Sensor Thresholds",
+                subtitle = "Connect via hotspot or go online to calibrate"
+            )
+        } else {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceCard,
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            ConfigIconWell(
+                                icon = Icons.Rounded.Sensors,
+                                tint = AccentGreen,
+                                background = AccentGreenTint
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Light Sensor Thresholds",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Saved in Controller EEPROM • no reflash",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                        ConfigStatusBadge(
+                            text = if (isUnlocked) "Local" else "Internet",
+                            color = if (isUnlocked) AccentGreen else AccentBlueBright,
+                            background = if (isUnlocked) AccentGreenTint else AccentBlueTint
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CanvasRecessed,
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Active: OFF ≤ $activeLdrOff  •  ON ≥ $activeLdrOn",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = if (liveLdrRaw != null) "Live: $liveLdrRaw" else "Live: --",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (liveLdrRaw != null) AccentGreen else TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = ldrOffInput,
+                            onValueChange = { value ->
+                                if (value.length <= 4 && value.all { it.isDigit() }) {
+                                    ldrOffInput = value
+                                }
+                            },
+                            label = { Text("OFF ≤") },
+                            placeholder = { Text("50") },
+                            singleLine = true,
+                            enabled = !ldrBusy,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = ldrOnInput,
+                            onValueChange = { value ->
+                                if (value.length <= 4 && value.all { it.isDigit() }) {
+                                    ldrOnInput = value
+                                }
+                            },
+                            label = { Text("ON ≥") },
+                            placeholder = { Text("100") },
+                            singleLine = true,
+                            enabled = !ldrBusy,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val offVal = ldrOffInput.toIntOrNull()
+                                val onVal = ldrOnInput.toIntOrNull()
+                                if (offVal == null || onVal == null || offVal < 0 || onVal > 1023 || offVal >= onVal) {
+                                    showFeedback("Invalid range: require 0 ≤ OFF < ON ≤ 1023.", true)
+                                    return@Button
+                                }
+                                if (isUnlocked) {
+                                    scope.launch {
+                                        isSavingLdr = true
+                                        when (val res = localClient.updateLdrThresholds(setupKey, onVal, offVal, reset = false)) {
+                                            is ApiResult.Success -> {
+                                                localStatus = localStatus?.copy(
+                                                    ldrOnThreshold = res.data.onThreshold,
+                                                    ldrOffThreshold = res.data.offThreshold
+                                                )
+                                                ldrOnInput = res.data.onThreshold.toString()
+                                                ldrOffInput = res.data.offThreshold.toString()
+                                                showFeedback(res.data.message, false)
+                                            }
+                                            is ApiResult.Failure -> showFeedback(res.message, true)
+                                        }
+                                        isSavingLdr = false
+                                    }
+                                } else {
+                                    onRemoteSetLdrThresholds?.invoke(onVal, offVal, false)
+                                }
+                            },
+                            enabled = !ldrBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = TextPrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Text(
+                                text = if (ldrBusy) "Saving..." else "Save Thresholds",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (isUnlocked) {
+                                    scope.launch {
+                                        isSavingLdr = true
+                                        when (val res = localClient.updateLdrThresholds(setupKey, null, null, reset = true)) {
+                                            is ApiResult.Success -> {
+                                                localStatus = localStatus?.copy(
+                                                    ldrOnThreshold = res.data.onThreshold,
+                                                    ldrOffThreshold = res.data.offThreshold
+                                                )
+                                                ldrOnInput = res.data.onThreshold.toString()
+                                                ldrOffInput = res.data.offThreshold.toString()
+                                                showFeedback(res.data.message, false)
+                                            }
+                                            is ApiResult.Failure -> showFeedback(res.message, true)
+                                        }
+                                        isSavingLdr = false
+                                    }
+                                } else {
+                                    ldrOnInput = "100"
+                                    ldrOffInput = "50"
+                                    onRemoteSetLdrThresholds?.invoke(null, null, true)
+                                }
+                            },
+                            enabled = !ldrBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BorderStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(46.dp)
+                        ) {
+                            Text("Default (100/50)", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

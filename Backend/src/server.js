@@ -539,6 +539,45 @@ export function createBackendApp(config, deps = {}) {
     );
   });
 
+  app.post('/api/device/ldr-thresholds', requireSessionEncrypted, async (req, res) => {
+    const result = await deviceService.triggerSetLdrThresholds({
+      username: req.session.username,
+      idempotencyKey: req.decryptedBody.idempotencyKey,
+      onThreshold: req.decryptedBody.onThreshold,
+      offThreshold: req.decryptedBody.offThreshold,
+      reset: req.decryptedBody.reset,
+      publishCommand,
+    });
+
+    if (!result.ok) {
+      return sendEncrypted(
+        res,
+        req,
+        result.status,
+        {
+          error: result.code,
+          message: result.message,
+          state: deviceService.getSnapshot(),
+        },
+        req.session.sessionKey,
+        req.session.sessionId
+      );
+    }
+
+    return sendEncrypted(
+      res,
+      req,
+      result.deduplicated ? 200 : 202,
+      {
+        deduplicated: result.deduplicated,
+        command: result.command,
+        state: deviceService.getSnapshot(),
+      },
+      req.session.sessionKey,
+      req.session.sessionId
+    );
+  });
+
   app.post('/api/device/push-token', requireSessionEncrypted, (req, res) => {
     const result = fcmService.registerToken(req.session.username, req.decryptedBody.token);
     if (!result.ok) {

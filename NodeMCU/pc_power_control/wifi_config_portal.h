@@ -202,6 +202,19 @@ class WifiConfigPortal {
     }
   }
 
+  void setLdrCallbacks(
+      int (*getLdrRawFn)(),
+      int (*getLdrOnFn)(),
+      int (*getLdrOffFn)(),
+      bool (*setLdrFn)(int onVal, int offVal),
+      void (*resetLdrFn)()) {
+    getLdrRawFn_ = getLdrRawFn;
+    getLdrOnFn_ = getLdrOnFn;
+    getLdrOffFn_ = getLdrOffFn;
+    setLdrFn_ = setLdrFn;
+    resetLdrFn_ = resetLdrFn;
+  }
+
  private:
   static inline bool timeReached(uint32_t now, uint32_t target) {
     return static_cast<int32_t>(now - target) >= 0;
@@ -396,6 +409,9 @@ class WifiConfigPortal {
       doc["apAlwaysOn"] = AP_ALWAYS_ON;
       doc["apRemainingSec"] = apRemainingSec(millis());
       doc["freeHeap"] = ESP.getFreeHeap();
+      doc["ldrRaw"] = getLdrRawFn_ ? getLdrRawFn_() : -1;
+      doc["ldrOnThreshold"] = getLdrOnFn_ ? getLdrOnFn_() : LDR_ON_THRESHOLD;
+      doc["ldrOffThreshold"] = getLdrOffFn_ ? getLdrOffFn_() : LDR_OFF_THRESHOLD;
       String out;
       serializeJson(doc, out);
       server_.send(200, "application/json", out);
@@ -522,6 +538,58 @@ class WifiConfigPortal {
       server_.send(200, "application/json", "{\"ok\":true,\"message\":\"Turning hotspot off...\"}");
     });
 
+    server_.on("/api/ldr", HTTP_POST, [this]() {
+      if (!requireSetupAuth()) return;
+      JsonDocument doc;
+      DeserializationError err = deserializeJson(doc, server_.arg("plain"));
+      if (err || !doc.is<JsonObject>()) {
+        server_.send(400, "application/json", "{\"ok\":false,\"message\":\"Invalid JSON body.\"}");
+        return;
+      }
+
+      if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
+        if (resetLdrFn_) resetLdrFn_();
+        JsonDocument resp;
+        resp["ok"] = true;
+        resp["ldrOnThreshold"] = getLdrOnFn_ ? getLdrOnFn_() : LDR_ON_THRESHOLD;
+        resp["ldrOffThreshold"] = getLdrOffFn_ ? getLdrOffFn_() : LDR_OFF_THRESHOLD;
+        resp["message"] = "Light sensor thresholds reset to default.";
+        String out;
+        serializeJson(resp, out);
+        server_.send(200, "application/json", out);
+        return;
+      }
+
+      if (!doc["onThreshold"].is<int>() || !doc["offThreshold"].is<int>()) {
+        server_.send(400, "application/json",
+                     "{\"ok\":false,\"message\":\"onThreshold and offThreshold integers are required.\"}");
+        return;
+      }
+
+      int onVal = doc["onThreshold"].as<int>();
+      int offVal = doc["offThreshold"].as<int>();
+      if (offVal < 0 || onVal > 1023 || offVal >= onVal) {
+        server_.send(400, "application/json",
+                     "{\"ok\":false,\"message\":\"Invalid range: require 0 <= OFF < ON <= 1023.\"}");
+        return;
+      }
+
+      if (!setLdrFn_ || !setLdrFn_(onVal, offVal)) {
+        server_.send(500, "application/json",
+                     "{\"ok\":false,\"message\":\"Failed to save thresholds to EEPROM.\"}");
+        return;
+      }
+
+      JsonDocument resp;
+      resp["ok"] = true;
+      resp["ldrOnThreshold"] = onVal;
+      resp["ldrOffThreshold"] = offVal;
+      resp["message"] = "Light sensor thresholds saved to Controller EEPROM.";
+      String out;
+      serializeJson(resp, out);
+      server_.send(200, "application/json", out);
+    });
+
     server_.onNotFound([this]() {
       server_.send(404, "application/json", "{\"ok\":false,\"message\":\"Endpoint not found.\"}");
     });
@@ -552,4 +620,9 @@ class WifiConfigPortal {
   void (*onStaConfigChangedFn_)() = nullptr;
   void (*onStateDirtyFn_)() = nullptr;
   void (*blinkLedFn_)(uint8_t count, uint16_t ms) = nullptr;
+  int (*getLdrRawFn_)() = nullptr;
+  int (*getLdrOnFn_)() = nullptr;
+  int (*getLdrOffFn_)() = nullptr;
+  bool (*setLdrFn_)(int onVal, int offVal) = nullptr;
+  void (*resetLdrFn_)() = nullptr;
 };

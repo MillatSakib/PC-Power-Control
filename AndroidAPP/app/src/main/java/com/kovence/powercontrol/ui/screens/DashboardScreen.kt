@@ -1415,7 +1415,7 @@ fun DashboardScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "LDR • Demo threshold range",
+                                text = "LDR • Saved in Controller EEPROM",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextMuted
                             )
@@ -2117,17 +2117,20 @@ private fun CommandRow(cmd: CommandRecord) {
     val isForceShutdown = cmd.action == "FORCE_SHUTDOWN"
     val isRestart = cmd.action == "RESTART"
     val isApAction = cmd.action == "ENABLE_AP" || cmd.action == "RESET_AP" || cmd.action == "DISABLE_AP"
+    val isLdrAction = cmd.action == "SET_LDR_THRESHOLDS"
     val actionTitle = when (cmd.action) {
         "FORCE_SHUTDOWN" -> "Force Shutdown"
         "RESTART" -> "Restart PC"
         "ENABLE_AP" -> "Hotspot Enabled"
         "RESET_AP" -> "Hotspot Reset"
         "DISABLE_AP" -> "Hotspot Off"
+        "SET_LDR_THRESHOLDS" -> "LDR Thresholds"
         else -> "Power Pulse"
     }
     val durationLabel = when {
         isForceShutdown -> "${cmd.durationMs / 1000}s"
         isApAction -> "Wi-Fi"
+        isLdrAction -> if (cmd.durationMs == 0) "Default" else "EEPROM"
         else -> "${cmd.durationMs} ms"
     }
 

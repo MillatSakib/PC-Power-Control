@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
                                 isEmbedded = false,
                                 onBack = { showNodeMcuConfig = false },
                                 onRemoteHotspotAction = viewModel::triggerHotspotAction,
+                                onRemoteSetLdrThresholds = viewModel::triggerSetLdrThresholds,
                                 onSimulateUpsAlert = viewModel::simulateUpsAlert,
                                 modifier = Modifier.padding(innerPadding)
                             )

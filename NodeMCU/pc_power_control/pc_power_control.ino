@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <EEPROM.h>
 #include <ESP8266WiFi.h>
 #include <espMqttClient.h>
 #include <time.h>
@@ -74,6 +75,8 @@ uint32_t g_candidateSince = 0;
 int g_lastLdrRaw = -1;
 int g_smoothedLdrRaw = -1;
 int g_lastReportedLdrRaw = -1;
+int g_ldrOnThreshold = LDR_ON_THRESHOLD;
+int g_ldrOffThreshold = LDR_OFF_THRESHOLD;
 bool g_telemetryDirty = true;
 bool g_stateChangeTelemetry = true;
 uint32_t g_telemetryRetryAfter = 0;
@@ -143,6 +146,111 @@ static inline bool readUpsInputActive() {
   bool high = (digitalRead(UPS_INPUT_PIN) == HIGH);
   return UPS_INPUT_ACTIVE_HIGH ? high : !high;
 }
+
+// =============================================================================
+// EEPROM-Backed LDR Threshold Persistence (reads locally without server sync)
+// =============================================================================
+struct LdrEepromConfig {
+  uint32_t magic;
+  uint16_t version;
+  int16_t onThreshold;
+  int16_t offThreshold;
+  uint32_t checksum;
+};
+
+static uint32_t computeLdrChecksum(const LdrEepromConfig& cfg) {
+  uint32_t hash = 2166136261UL;
+  const uint32_t fields[4] = {
+      cfg.magic,
+      static_cast<uint32_t>(cfg.version),
+      static_cast<uint32_t>(static_cast<uint16_t>(cfg.onThreshold)),
+      static_cast<uint32_t>(static_cast<uint16_t>(cfg.offThreshold)),
+  };
+  for (uint8_t i = 0; i < 4; ++i) {
+    hash ^= fields[i];
+    hash *= 16777619UL;
+  }
+  return hash;
+}
+
+static inline bool areValidLdrThresholds(int onVal, int offVal) {
+  return (offVal >= 0) && (onVal <= 1023) && (offVal < onVal);
+}
+
+static void loadLdrConfigFromEeprom() {
+  g_ldrOnThreshold = LDR_ON_THRESHOLD;
+  g_ldrOffThreshold = LDR_OFF_THRESHOLD;
+
+  EEPROM.begin(LDR_EEPROM_SIZE);
+  LdrEepromConfig cfg{};
+  EEPROM.get(0, cfg);
+  EEPROM.end();
+
+  if (cfg.magic == LDR_EEPROM_MAGIC &&
+      cfg.version == LDR_EEPROM_VERSION &&
+      cfg.checksum == computeLdrChecksum(cfg) &&
+      areValidLdrThresholds(cfg.onThreshold, cfg.offThreshold)) {
+    g_ldrOnThreshold = cfg.onThreshold;
+    g_ldrOffThreshold = cfg.offThreshold;
+    Serial.printf("[LDR] Loaded EEPROM thresholds: ON>=%d OFF<=%d\n",
+                  g_ldrOnThreshold, g_ldrOffThreshold);
+  } else {
+    Serial.printf("[LDR] Using default thresholds: ON>=%d OFF<=%d\n",
+                  g_ldrOnThreshold, g_ldrOffThreshold);
+  }
+}
+
+static bool saveLdrConfigToEeprom(int onVal, int offVal) {
+  if (!areValidLdrThresholds(onVal, offVal)) return false;
+
+  LdrEepromConfig cfg{};
+  cfg.magic = LDR_EEPROM_MAGIC;
+  cfg.version = LDR_EEPROM_VERSION;
+  cfg.onThreshold = static_cast<int16_t>(onVal);
+  cfg.offThreshold = static_cast<int16_t>(offVal);
+  cfg.checksum = computeLdrChecksum(cfg);
+
+  EEPROM.begin(LDR_EEPROM_SIZE);
+  EEPROM.put(0, cfg);
+  bool ok = EEPROM.commit();
+  EEPROM.end();
+
+  if (!ok) {
+    Serial.println("[LDR] EEPROM commit failed!");
+    return false;
+  }
+
+  g_ldrOnThreshold = onVal;
+  g_ldrOffThreshold = offVal;
+  g_candidateState = g_pcState;
+  g_lastReportedLdrRaw = -1;
+  g_telemetryDirty = true;
+  g_stateChangeTelemetry = true;
+  Serial.printf("[LDR] Saved EEPROM thresholds: ON>=%d OFF<=%d\n",
+                g_ldrOnThreshold, g_ldrOffThreshold);
+  return true;
+}
+
+static void resetLdrConfigToDefault() {
+  LdrEepromConfig empty{};
+  EEPROM.begin(LDR_EEPROM_SIZE);
+  EEPROM.put(0, empty);
+  EEPROM.commit();
+  EEPROM.end();
+
+  g_ldrOnThreshold = LDR_ON_THRESHOLD;
+  g_ldrOffThreshold = LDR_OFF_THRESHOLD;
+  g_candidateState = g_pcState;
+  g_lastReportedLdrRaw = -1;
+  g_telemetryDirty = true;
+  g_stateChangeTelemetry = true;
+  Serial.printf("[LDR] Cleared EEPROM; restored defaults: ON>=%d OFF<=%d\n",
+                g_ldrOnThreshold, g_ldrOffThreshold);
+}
+
+static int getLdrRawCb() { return g_lastLdrRaw; }
+static int getLdrOnCb() { return g_ldrOnThreshold; }
+static int getLdrOffCb() { return g_ldrOffThreshold; }
 
 static void loadUpsConfig() {
   g_autoShutdownEnabled = USE_UPS_AUTO_SHUTDOWN;
@@ -438,8 +546,8 @@ static void publishTelemetry() {
   doc["bootId"] = g_bootId;
   doc["pcState"] = pcStateToStr(g_pcState);
   doc["ldrRaw"] = g_lastLdrRaw >= 0 ? g_lastLdrRaw : 0;
-  doc["ldrOnThreshold"] = LDR_ON_THRESHOLD;
-  doc["ldrOffThreshold"] = LDR_OFF_THRESHOLD;
+  doc["ldrOnThreshold"] = g_ldrOnThreshold;
+  doc["ldrOffThreshold"] = g_ldrOffThreshold;
   doc["relayActive"] = g_relayActive;
   doc["ntpSynced"] = isNtpSynced();
   doc["apActive"] = g_portal.isApActive();
@@ -501,22 +609,22 @@ static void updateLdrSensor(uint32_t now) {
 
   PcState instantState = g_pcState;
   if (!LDR_INVERTED) {
-    if (raw >= LDR_ON_THRESHOLD) {
+    if (raw >= g_ldrOnThreshold) {
       instantState = PcState::ON;
-    } else if (raw <= LDR_OFF_THRESHOLD) {
+    } else if (raw <= g_ldrOffThreshold) {
       instantState = PcState::OFF;
     }
   } else {
-    if (raw <= LDR_OFF_THRESHOLD) {
+    if (raw <= g_ldrOffThreshold) {
       instantState = PcState::ON;
-    } else if (raw >= LDR_ON_THRESHOLD) {
+    } else if (raw >= g_ldrOnThreshold) {
       instantState = PcState::OFF;
     }
   }
 
   // If still UNKNOWN on first boot, settle cleanly based on midpoint.
   if (g_pcState == PcState::UNKNOWN && instantState == PcState::UNKNOWN) {
-    int midpoint = (LDR_ON_THRESHOLD + LDR_OFF_THRESHOLD) / 2;
+    int midpoint = (g_ldrOnThreshold + g_ldrOffThreshold) / 2;
     bool aboveMid = raw >= midpoint;
     instantState = (!LDR_INVERTED ? aboveMid : !aboveMid) ? PcState::ON : PcState::OFF;
   }
@@ -595,11 +703,12 @@ static void handleDecryptedCommand(const char* plainJson) {
   const bool isResetAp = (strcmp(action, "RESET_AP") == 0);
   const bool isDisableAp = (strcmp(action, "DISABLE_AP") == 0);
   const bool isSetAutoShutdown = (strcmp(action, "SET_AUTO_SHUTDOWN") == 0);
+  const bool isSetLdrThresholds = (strcmp(action, "SET_LDR_THRESHOLDS") == 0);
   const bool isApAction = (isEnableAp || isResetAp || isDisableAp);
   uint32_t requestedMs = doc["durationMs"] |
       (isForceShutdown ? FORCE_SHUTDOWN_DEFAULT_MS : RELAY_DEFAULT_PULSE_MS);
 
-  if (!isPowerPulse && !isForceShutdown && !isRestart && !isApAction && !isSetAutoShutdown) {
+  if (!isPowerPulse && !isForceShutdown && !isRestart && !isApAction && !isSetAutoShutdown && !isSetLdrThresholds) {
     if (strlen(cmdId) > 0) publishAck(cmdId, "rejected", "Unsupported action.");
     return;
   }
@@ -660,6 +769,33 @@ static void handleDecryptedCommand(const char* plainJson) {
     publishAck(cmdId, "completed",
                g_autoShutdownEnabled ? "Low-battery auto-shutdown enabled."
                                      : "Low-battery auto-shutdown disabled.");
+    return;
+  }
+
+  // Remote LDR threshold calibration saved directly to EEPROM (never touches relay mutex or cooldown).
+  if (isSetLdrThresholds) {
+    if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
+      g_replayGuard.record(cmdId, sessionId, seq);
+      resetLdrConfigToDefault();
+      publishAck(cmdId, "completed", "Light sensor thresholds reset to default.");
+      return;
+    }
+    if (!doc["onThreshold"].is<int>() || !doc["offThreshold"].is<int>()) {
+      publishAck(cmdId, "rejected", "Missing onThreshold/offThreshold integers.");
+      return;
+    }
+    int onVal = doc["onThreshold"].as<int>();
+    int offVal = doc["offThreshold"].as<int>();
+    if (!areValidLdrThresholds(onVal, offVal)) {
+      publishAck(cmdId, "rejected", "Invalid range: require 0 <= OFF < ON <= 1023.");
+      return;
+    }
+    g_replayGuard.record(cmdId, sessionId, seq);
+    if (!saveLdrConfigToEeprom(onVal, offVal)) {
+      publishAck(cmdId, "failed", "Failed to save thresholds to EEPROM.");
+      return;
+    }
+    publishAck(cmdId, "completed", "Light sensor thresholds saved to EEPROM.");
     return;
   }
 
@@ -928,7 +1064,9 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
   WiFi.hostname(MQTT_CLIENT_ID);
+  g_portal.setLdrCallbacks(getLdrRawCb, getLdrOnCb, getLdrOffCb, saveLdrConfigToEeprom, resetLdrConfigToDefault);
   g_portal.begin(isMqttConnectedCb, onStaConfigChanged, markTelemetryDirtyCb, queueLedBlink);
+  loadLdrConfigFromEeprom();
   loadUpsConfig();
 
   g_mqtt.setServer(MQTT_HOST, MQTT_PORT);

@@ -765,6 +765,169 @@ export class DeviceService extends EventEmitter {
     }
   }
 
+  /**
+   * Sends remote LDR threshold calibration (SET_LDR_THRESHOLDS) to be saved in
+   * Controller EEPROM without touching the relay mutex or cooldown timer.
+   */
+  async triggerSetLdrThresholds({
+    username,
+    idempotencyKey,
+    onThreshold,
+    offThreshold,
+    reset = false,
+    publishCommand,
+  }) {
+    const now = Date.now();
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8 || idempotencyKey.length > 96) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_IDEMPOTENCY_KEY',
+        message: 'A unique idempotencyKey (8-96 chars) is required.',
+      };
+    }
+
+    const isReset = Boolean(reset);
+    let parsedOn = null;
+    let parsedOff = null;
+    if (!isReset) {
+      if (!Number.isInteger(onThreshold) || !Number.isInteger(offThreshold)) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_THRESHOLDS',
+          message: 'ON and OFF thresholds must be whole integers.',
+        };
+      }
+      parsedOn = onThreshold;
+      parsedOff = offThreshold;
+      if (parsedOff < 0 || parsedOn > 1023 || parsedOff >= parsedOn) {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_THRESHOLDS',
+          message: 'Invalid range: require 0 <= OFF < ON <= 1023.',
+        };
+      }
+    }
+
+    const existingId = this.commandIdByIdempotencyKey.get(idempotencyKey);
+    if (existingId) {
+      const existing = this.commandsById.get(existingId);
+      if (existing) {
+        return { ok: true, deduplicated: true, command: { ...existing } };
+      }
+    }
+
+    if (this._isHeartbeatStale(now)) {
+      this._markOffline('heartbeat_timeout');
+    }
+
+    if (!this.state.online) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'DEVICE_OFFLINE',
+        message: 'Controller is currently offline. Connect to its hotspot to update locally.',
+      };
+    }
+
+    if (!this.state.bootId) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'DEVICE_INITIALIZING',
+        message: 'Controller has not completed session handshake yet.',
+      };
+    }
+
+    const cmdId = `c_${crypto.randomBytes(12).toString('hex')}`;
+    this.commandSeq += 1;
+
+    const record = {
+      cmdId,
+      idempotencyKey,
+      action: 'SET_LDR_THRESHOLDS',
+      durationMs: isReset ? 0 : parsedOn,
+      triggeredBy: username,
+      status: 'publishing',
+      createdAt: now,
+      startedAt: null,
+      ackAt: null,
+      error: null,
+    };
+
+    const mqttCommand = isReset
+      ? {
+          cmdId,
+          action: 'SET_LDR_THRESHOLDS',
+          reset: true,
+          ts: Math.floor(now / 1000),
+          ttlSec: this.config.relay.commandTtlSec,
+          bootId: this.state.bootId,
+          sessionId: this.backendSessionId,
+          seq: this.commandSeq,
+        }
+      : {
+          cmdId,
+          action: 'SET_LDR_THRESHOLDS',
+          onThreshold: parsedOn,
+          offThreshold: parsedOff,
+          ts: Math.floor(now / 1000),
+          ttlSec: this.config.relay.commandTtlSec,
+          bootId: this.state.bootId,
+          sessionId: this.backendSessionId,
+          seq: this.commandSeq,
+        };
+
+    this.commandsById.set(cmdId, record);
+    this.commandIdByIdempotencyKey.set(idempotencyKey, cmdId);
+    this.commandHistory.unshift(record);
+    if (this.commandHistory.length > MAX_COMMAND_HISTORY) {
+      const removed = this.commandHistory.pop();
+      if (removed && removed.cmdId !== this.state.activeCommandId) {
+        this.commandsById.delete(removed.cmdId);
+      }
+    }
+    if (this.commandIdByIdempotencyKey.size > MAX_IDEMPOTENCY_CACHE) {
+      const oldestKey = this.commandIdByIdempotencyKey.keys().next().value;
+      if (oldestKey) this.commandIdByIdempotencyKey.delete(oldestKey);
+    }
+
+    this._emitCommand(record);
+    this._emitState();
+
+    const ackTimer = setTimeout(() => {
+      this._finalizeCommand(cmdId, 'timeout', 'Timed out waiting for Controller LDR ACK.');
+      if (this._isHeartbeatStale()) {
+        this._markOffline('heartbeat_timeout');
+      } else {
+        this._emitState();
+      }
+    }, this.config.relay.ackTimeoutMs);
+    ackTimer.unref?.();
+    this.ackTimers.set(cmdId, ackTimer);
+
+    try {
+      await publishCommand(mqttCommand);
+      if (record.status === 'publishing') {
+        record.status = 'awaiting_device';
+        this._emitCommand(record);
+        this._emitState();
+      }
+      return { ok: true, deduplicated: false, command: { ...record } };
+    } catch (err) {
+      this._finalizeCommand(cmdId, 'failed', err?.message || 'MQTT publish failed.');
+      this._emitState();
+      return {
+        ok: false,
+        status: 502,
+        code: 'MQTT_PUBLISH_FAILED',
+        message: 'Failed to deliver LDR threshold command to MQTT broker.',
+      };
+    }
+  }
+
   shutdown() {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);

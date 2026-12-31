@@ -16,13 +16,13 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
   - `D6` (`GPIO12`, Right Pin 9) → **Restart Relay** (`RESET_SW`, **same Active-LOW type**). Shares one non-blocking relay mutex & `2000 ms` cooldown with `D2` so Power and Restart never fire together.
   - `D7` (`GPIO13`, Right Pin 10) → **UPS Digital Input** (`INPUT_PULLUP`, debounced `50 ms`, boot-safe ignore-until-idle, `60s` cooldown): **`10s ± 500ms`** = `POWER_OUTAGE`, **`2s ± 500ms`** = `BATTERY_LOW` (arms local **`2 min`** graceful `600 ms` Power Pulse if PC is `ON`; auto-cancels on manual command or PC OFF — works even offline!). **MAX 3.3V logic only — never connect 5V/12V directly!**
 - **Rollover-Safe 64-bit Uptime**: Uses `uint64_t` accumulator in `loop()` so `uptimeSec` never resets after the 32-bit `millis()` 49.7-day wrap.
-- **LDR Power LED Detection**: 8x oversampled + EMA-smoothed ADC on `A0` sampled every `1 s` with hysteresis (`650` ON / `450` OFF demo range) + `1500 ms` debounce (2 consecutive readings). Sends `1 Hz` heartbeats (QoS 1) and immediate state-change telemetry (QoS 2).
+- **LDR Power LED Detection**: 8x oversampled + EMA-smoothed ADC on `A0` sampled every `1 s` with hysteresis (default `100` ON / `50` OFF, editable live via Internet or Local Hotspot `POST /api/ldr` and saved in **EEPROM**) + `1500 ms` debounce (2 consecutive readings). Sends `1 Hz` heartbeats (QoS 1) and immediate state-change telemetry (QoS 2).
 - **Hotspot Provisioning & Dual Hardware Reset (`wifi_config_portal.h`)**:
   - Persists router Wi-Fi (`staSsid`, `staPass`) and custom SoftAP (`apSsid`, `apPass`) credentials in **`LittleFS`** (`/net_config.json`), falling back cleanly to `secrets.h` defaults if missing or corrupt.
   - **Smart Auto-AP + On-Demand SoftAP** (`AP_ALWAYS_ON = false` default in `config.h` to preserve BearSSL MQTTS heap): starts `PowerCtrl-Setup` (`192.168.4.1`, WPA2-PSK, `max_connection = 1`) automatically if router Wi-Fi stays disconnected `> 15 s`, on demand for `10 min` via remote MQTT (`ENABLE_AP`), or via physical button hold.
   - **Authenticated Local HTTP JSON API (`192.168.4.1:80`)**:
     - `GET /api/ping` — unauthenticated connection check (`deviceId`, `apSsid`, `apRemainingSec`).
-    - `GET /api/status`, `GET /api/scan` (async scan — non-blocking!), `POST /api/wifi`, `POST /api/ap` (`8–63` char WPA2 enforced), `POST /api/ap/reset`, `POST /api/ap/off` — all require constant-time **`X-Setup-Key`** matching the current Hotspot password.
+    - `GET /api/status`, `GET /api/scan` (async scan — non-blocking!), `POST /api/wifi`, `POST /api/ap` (`8–63` char WPA2 enforced), `POST /api/ap/reset`, `POST /api/ap/off`, `POST /api/ldr` (EEPROM-backed LDR thresholds or `reset: true`) — all require constant-time **`X-Setup-Key`** matching the current Hotspot password.
   - **Dual Reset Triggers (zero extra soldering required)**:
     - Built-in **`FLASH` button (`D3` / `GPIO0`, active-LOW after boot)** **AND** dedicated external push switch / jumper pin **`D5` (`GPIO14`, Right Pin 8) ↔ `G` (Right Pin 7)**.
     - Hold **`2s`** (1 blink): Enable Hotspot for `10 min`.
@@ -59,7 +59,7 @@ Production-hardened ESP8266 firmware that supports **Power Pulse (`500–700 ms`
 >
 > **Exact `HW-625` orientation:** Hold the NodeMCU upright with the **Wi-Fi antenna at the TOP** and the **Micro-USB port at the BOTTOM**, and count pins from top to bottom (1–15 per side). See [`docs/wiring-diagram.svg`](docs/wiring-diagram.svg) for the editable vector source.
 >
-> **LDR Polarity:** With the LDR connected to `3V` (**Left Pin 11**) and the **`10 kΩ`** resistor connected to `G` (**Left Pin 2**), brighter LED light produces a *higher* `A0` reading (`ON >= 650`, `OFF <= 450` demo range). Shield the LDR from room light with black tape or heat-shrink. If you reverse the divider (resistor on `3V`, LDR on `G`), set `LDR_INVERTED = true` in [`pc_power_control/config.h`](pc_power_control/config.h).
+> **LDR Polarity:** With the LDR connected to `3V` (**Left Pin 11**) and the **`10 kΩ`** resistor connected to `G` (**Left Pin 2**), brighter LED light produces a *higher* `A0` reading (default `ON >= 100`, `OFF <= 50`; editable live in **Config Controller** and persisted in EEPROM). Shield the LDR from room light with black tape or heat-shrink. If you reverse the divider (resistor on `3V`, LDR on `G`), set `LDR_INVERTED = true` in [`pc_power_control/config.h`](pc_power_control/config.h).
 
 ---
 

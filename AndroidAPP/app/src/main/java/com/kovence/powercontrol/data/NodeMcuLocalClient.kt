@@ -31,7 +31,16 @@ data class LocalNodeMcuStatus(
     val apSsid: String,
     val apAlwaysOn: Boolean,
     val apRemainingSec: Int,
-    val freeHeap: Long
+    val freeHeap: Long,
+    val ldrRaw: Int? = null,
+    val ldrOnThreshold: Int = 100,
+    val ldrOffThreshold: Int = 50
+)
+
+data class LdrUpdateResult(
+    val message: String,
+    val onThreshold: Int,
+    val offThreshold: Int
 )
 
 data class ScannedWifiNetwork(
@@ -130,7 +139,10 @@ class NodeMcuLocalClient(
                         apSsid = json.optString("apSsid", ""),
                         apAlwaysOn = json.optBoolean("apAlwaysOn", false),
                         apRemainingSec = json.optInt("apRemainingSec", 0),
-                        freeHeap = json.optLong("freeHeap", 0L)
+                        freeHeap = json.optLong("freeHeap", 0L),
+                        ldrRaw = json.optInt("ldrRaw", -1).takeIf { it >= 0 },
+                        ldrOnThreshold = json.optInt("ldrOnThreshold", 100),
+                        ldrOffThreshold = json.optInt("ldrOffThreshold", 50)
                     )
                 )
             }
@@ -210,6 +222,66 @@ class NodeMcuLocalClient(
 
     suspend fun turnOffHotspot(setupKey: String): ApiResult<String> =
         postJson("/api/ap/off", setupKey, JSONObject())
+
+    suspend fun updateLdrThresholds(
+        setupKey: String,
+        onThreshold: Int?,
+        offThreshold: Int?,
+        reset: Boolean = false
+    ): ApiResult<LdrUpdateResult> = withContext(Dispatchers.IO) {
+        try {
+            val bodyObj = JSONObject().apply {
+                if (reset) {
+                    put("reset", true)
+                } else {
+                    put("onThreshold", onThreshold)
+                    put("offThreshold", offThreshold)
+                }
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/api/ldr")
+                .post(bodyObj.toString().toRequestBody(jsonMediaType))
+                .header("X-Setup-Key", setupKey)
+                .build()
+            clientForWifi().newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val msg = json?.optString("message", "").orEmpty()
+                if (res.code == 401) {
+                    return@withContext ApiResult.Failure(
+                        msg.ifBlank { "Invalid hotspot password." },
+                        "UNAUTHORIZED",
+                        401
+                    )
+                }
+                if (res.code == 404) {
+                    return@withContext ApiResult.Failure(
+                        "Controller firmware needs an update to save thresholds locally.",
+                        "FIRMWARE_OUTDATED",
+                        404
+                    )
+                }
+                if (!res.isSuccessful || json?.optBoolean("ok", false) != true) {
+                    return@withContext ApiResult.Failure(
+                        msg.ifBlank { "Failed to update thresholds (HTTP ${res.code})." },
+                        "HTTP_${res.code}",
+                        res.code
+                    )
+                }
+                ApiResult.Success(
+                    LdrUpdateResult(
+                        message = msg.ifBlank { "Saved to Controller EEPROM." },
+                        onThreshold = json.optInt("ldrOnThreshold", onThreshold ?: 100),
+                        offThreshold = json.optInt("ldrOffThreshold", offThreshold ?: 50)
+                    )
+                )
+            }
+        } catch (_: IOException) {
+            ApiResult.Failure("Could not reach Controller hotspot ($baseUrl).", "UNREACHABLE")
+        } catch (e: Exception) {
+            ApiResult.Failure(e.message ?: "Unexpected error.", "CLIENT_ERROR")
+        }
+    }
 
     private suspend fun postJson(path: String, setupKey: String, bodyObj: JSONObject): ApiResult<String> =
         withContext(Dispatchers.IO) {
